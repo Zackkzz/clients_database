@@ -879,6 +879,11 @@ tr.selected-row td {
   align-items: center;
   gap: 9px;
 }
+.drawer-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 .drawer-top button {
   border: 0;
   padding: 5px;
@@ -1491,79 +1496,277 @@ button.action-icon.action-with-label {
   color: var(--accent-strong);
 }
 
-.subform-dialog {
-  width: min(1100px, calc(100vw - 32px));
-  height: min(850px, calc(100dvh - 32px));
-  max-width: none;
-  max-height: none;
-  border: 1px solid #e5e7eb;
-  border-radius: 12px;
-  padding: 0;
-  color: inherit;
-  background: white;
+.client-bom {
+  margin-top: var(--layout-section-gap);
+  min-width: 0;
 }
-.subform-dialog::backdrop {
-  background: #1f293755;
-}
-.subform-header {
+.bom-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 18px 22px;
-  border-bottom: 1px solid #e5e7eb;
+  gap: 8px;
+  padding: 4px 0;
+  border-block: 1px solid #e1e5ed;
 }
-.subform-header h2 {
-  margin: 0;
-  font-size: 17px;
+.bom-toolbar:has([aria-expanded="true"]) {
+  border-block-end: 0;
 }
-.subform-header h2 span {
-  color: #78716c;
-  font-weight: 400;
-}
-.subform-layout {
+button.bom-disclosure {
   display: flex;
-  height: calc(100% - 70px);
-  min-height: 0;
-}
-.subform-layout nav {
-  flex: 0 0 185px;
-  padding: 12px;
-  overflow: auto;
-  border-right: 1px solid #e5e7eb;
-}
-.subform-layout nav button {
-  display: block;
-  width: 100%;
-  text-align: left;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  min-height: 44px;
+  padding-inline: 4px 8px;
   border: 0;
-  margin-bottom: 4px;
-  padding: 10px;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
 }
-.subform-layout nav button[aria-current] {
-  background: var(--accent-selected);
-  color: var(--accent-strong);
+.bom-disclosure > svg {
+  flex: none;
+  color: var(--text-secondary);
+}
+.bom-disclosure[aria-expanded="false"] > svg {
+  rotate: -90deg;
+}
+button.bom-disclosure:is(:hover, :active):not(:disabled) {
+  background: var(--accent-soft);
+}
+.bom-view-options {
+  min-width: 0;
+  margin: 0;
+  padding: 3px;
+  display: flex;
+  gap: 2px;
+  border: 1px solid #d9dce3;
+  border-radius: 5px;
+  background: var(--accent-soft);
+}
+.bom-view-options label {
+  position: relative;
+  display: flex;
+  margin: 0;
+}
+.bom-view-options input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.bom-view-options span {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding-inline: 10px;
+  border-radius: 5px;
+  color: var(--text-secondary);
+  font-size: 12px;
   font-weight: 600;
 }
-.subform-content {
-  flex: 1;
-  min-width: 0;
-  overflow: auto;
-  padding: 20px;
+.bom-view-options input:checked + span {
+  background: color-mix(in srgb, var(--focus-ring) 40%, var(--surface));
+  color: #c2410c;
 }
-.subform-section-heading {
+.bom-view-options input:focus-visible + span {
+  outline: 2px solid var(--focus-border);
+  outline-offset: -2px;
+}
+.bom-view-options input:disabled {
+  cursor: default;
+}
+.bom-view-options input:disabled:not(:checked) + span {
+  opacity: 0.55;
+}
+button.bom-add {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-heading);
+}
+button.bom-add:hover:not(:disabled) {
+  color: #c2410c;
+}
+@media (pointer: coarse) {
+  .bom-view-options span {
+    min-height: 44px;
+  }
+}
+.bom-view-note {
+  margin: 0 0 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.bom-panel .subform-content {
+  padding-inline: 0;
+}
+.bom-selection-toolbar,
+.bom-selection-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.bom-selection-toolbar {
+  justify-content: space-between;
+  min-height: 36px;
+  padding-block: 4px 8px;
+}
+.bom-selection-status {
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.bom-selection-status strong {
+  color: var(--text-heading);
+  margin-inline-start: 4px;
+}
+.bom-table-scroll {
+  max-height: min(55dvh, 36rem);
+  overflow: auto;
+  border: 1px solid #e1e5ed;
+  border-radius: 5px;
+}
+.bom-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 2px;
+}
+.bom-table {
+  width: max-content;
+  min-width: 100%;
+  border-spacing: 0;
+  font-size: 13px;
+}
+.bom-table :is(th, td) {
+  padding: 8px 10px;
+  min-width: 152px;
+  text-align: center;
+  vertical-align: middle;
+  border-bottom: 1px solid #e1e5ed;
+}
+.bom-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--text-heading);
+  background: var(--accent-soft);
+}
+.bom-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.bom-table .bom-number {
+  min-width: 104px;
+  font-variant-numeric: tabular-nums;
+}
+.bom-table .bom-cell-value {
+  display: block;
+  width: max-content;
+  max-width: min(100%, 230px);
+  margin-inline: auto;
+  padding: 7px 8px;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bom-table tr[data-selected] td {
+  background: var(--accent-selected);
+}
+.bom-row-selection {
+  display: grid;
+  /* Balance the checkbox gutter so the C4 value stays centered. */
+  grid-template-columns: 13px minmax(0, 1fr) 13px;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.bom-row-selection input {
+  margin: 0;
+  accent-color: var(--accent-strong);
+}
+.bom-row-selection:has(input:disabled) {
+  cursor: default;
+}
+.bom-table .bom-empty {
+  color: var(--text-secondary);
+  padding: 14px;
+}
+.subform-panel {
+  position: relative;
+  border-bottom: 1px solid #e1e5ed;
+}
+.subform-panel > summary {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-bottom: 18px;
+  gap: 8px;
+  min-height: 46px;
+  padding: 8px 4px;
+  list-style: none;
+  cursor: pointer;
 }
-.subform-section-heading h3 {
-  margin: 0;
+.subform-panel[open] > summary {
+  padding-inline-end: 48px;
+}
+.subform-panel > summary::-webkit-details-marker {
+  display: none;
+}
+.subform-panel > summary:not([aria-disabled]):hover {
+  background: var(--accent-soft);
+}
+.subform-panel > summary:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: -2px;
+}
+.subform-panel > summary[aria-disabled] {
+  cursor: default;
+}
+.subform-panel > summary > svg {
+  flex: none;
+  color: var(--text-secondary);
+  rotate: -90deg;
+}
+.subform-panel[open] > summary > svg {
+  rotate: 0deg;
+}
+.subform-panel-title {
+  min-width: 0;
   font-size: 16px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
 }
-.subform-section-heading > span {
-  flex: 1;
-  color: #78716c;
+.subform-panel-count {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+button.subform-section-action {
+  position: absolute;
+  inset-block-start: 1px;
+  inset-inline-end: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-heading);
+}
+button.subform-section-action:hover:not(:disabled) {
+  color: #c2410c;
+}
+.subform-content {
+  padding: 0 4px 12px 28px;
+}
+.subform-content > p {
+  margin: 0 0 4px;
+}
+.subform-content > .muted {
+  color: var(--text-secondary);
+  font-size: 13px;
 }
 .subform-fields {
   display: grid;
@@ -1585,16 +1788,6 @@ button.action-icon.action-with-label {
   width: 100%;
   min-width: 0;
 }
-.subform-choice {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-}
-.subform-choice input {
-  flex: 0 0 14px;
-  width: 14px;
-}
 .subform-row-editor footer {
   display: flex;
   justify-content: flex-end;
@@ -1606,44 +1799,44 @@ button.action-icon.action-with-label {
   background: white;
   border-top: 1px solid #e5e7eb;
 }
+.subform-content:has(> .subform-row-list) {
+  padding-inline: 0;
+  padding-block-end: 8px;
+}
+.subform-content:has(> .subform-row-list) > p {
+  margin-inline: 28px 4px;
+}
 .subform-row-list article {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 14px 0;
-  border-bottom: 1px solid #e5e7eb;
+  padding-block: 8px;
+  padding-inline: 28px 4px;
+}
+.subform-row-list article + article {
+  border-block-start: 1px solid #e5e7eb;
 }
 .subform-row-list article > div {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+.subform-row-list > p {
+  margin: 0;
+  padding-inline: 28px 4px;
+}
+.subform-row-list article p {
+  margin: 4px 0 0;
 }
 .subform-row-list p {
   color: #78716c;
-  overflow-wrap: anywhere;
 }
 .subform-notice {
   color: var(--accent-strong);
 }
 @media (max-width: 700px) {
-  .subform-layout {
-    flex-direction: column;
-  }
-  .subform-layout nav {
-    display: flex;
-    flex: 0 0 auto;
-    gap: 6px;
-    border-right: 0;
-    border-bottom: 1px solid #e5e7eb;
-  }
-  .subform-layout nav button {
-    width: auto;
-    white-space: nowrap;
-  }
   .subform-fields {
     grid-template-columns: 1fr;
-  }
-  .subform-header h2 {
-    font-size: 14px;
   }
 }
 
@@ -1950,30 +2143,70 @@ input[type="checkbox"]:focus {
 .client-choice {
   min-width: 0;
 }
-.client-choice-control {
+.dropdown-input {
+  --dropdown-search-height: 38px;
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   border: 1px solid #ccd3df;
   border-radius: 6px;
-  min-height: 42px;
-  padding: 6px 10px;
+  min-height: 40px;
+  padding: 0 40px 0 10px;
   background: white;
   cursor: text;
 }
-.client-choice-control:focus-within {
-  border-color: #ea580c;
-  box-shadow: 0 0 0 2px #fed7aa;
+.dropdown-input:focus-within {
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 2px var(--focus-ring);
 }
-.client-create-window .client-choice-control input {
+.dropdown-input:has(> .subform-lookup-chip) {
+  --dropdown-search-height: 30px;
+  padding-block: 4px;
+}
+.dropdown-input input[role="combobox"],
+.client-create-window .dropdown-input input[role="combobox"],
+.client-detail-window .client-detail-grid .dropdown-input input[role="combobox"] {
   flex: 1;
-  width: 70px;
-  min-width: 50px;
-  padding: 2px;
+  width: 0;
+  min-width: min(100%, 50px);
+  height: var(--dropdown-search-height);
+  padding: 0;
   border: 0;
+  background: transparent;
   outline: 0;
   box-shadow: none;
+}
+.dropdown-input input::placeholder { color: var(--text-secondary); }
+.dropdown-input:has(input:disabled) { background: var(--accent-soft); }
+.dropdown-indicator {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  inline-size: 16px;
+  block-size: 16px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.dropdown-indicator span, .dropdown-indicator svg { display: block; }
+.dropdown-chevron-expanded { transform: rotate(180deg); }
+.dropdown-spinner {
+  inline-size: 14px;
+  block-size: 14px;
+  border: 2px solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: 50%;
+  animation: dropdown-spin 700ms linear infinite;
+}
+@keyframes dropdown-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dropdown-spinner { animation: none; }
 }
 .client-choice-chip {
   display: inline-flex;
@@ -2001,12 +2234,28 @@ input[type="checkbox"]:focus {
   color: #303640;
 }
 .client-choice-menu [role="option"] {
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
   width: 100%;
   border: 0;
   background: white;
   text-align: left;
   padding: 10px;
+}
+.dropdown-option-check {
+  display: grid;
+  place-items: center;
+  flex: 0 0 16px;
+  height: 16px;
+  border: 1px solid #d9dce3;
+  border-radius: 3px;
+}
+.client-choice-menu [aria-selected="true"] .dropdown-option-check {
+  color: var(--surface);
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
 }
 .client-choice-menu [role="option"]:hover,
 .client-choice-menu [role="option"].active {
@@ -2046,25 +2295,6 @@ input[type="checkbox"]:focus {
   gap: 12px;
   margin-top: 20px;
 }
-/* Match ordinary dropdown height; override the generic create-form input rule's specificity. */
-.client-choice-control {
-  box-sizing: border-box;
-  min-height: 40px;
-  padding: 6px 10px;
-}
-.client-create-window
-  .client-choice-control
-  input:not([type="checkbox"]):not([type="radio"]) {
-  border: 0;
-  border-radius: 0;
-  padding: 0;
-  height: 26px;
-  min-height: 0;
-  background: transparent;
-  outline: 0;
-  box-shadow: none;
-}
-
 .discard-client-dialog {
   box-sizing: border-box;
   width: min(440px, calc(100vw - 32px));
@@ -2138,14 +2368,22 @@ input[type="checkbox"]:focus {
   }
 }
 
-/* Details use a centered form window; fixed grid rows keep both columns aligned. */
+/* Client details and BOM share the full width inside the drawer inset. */
 .drawer.client-detail-window {
-  margin: auto;
-  width: min(1440px, calc(100vw - 32px));
-  height: min(960px, calc(100dvh - 32px));
-  max-height: calc(100dvh - 32px);
-  border-radius: 12px;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   font-size: 15px;
+}
+.client-detail-window::backdrop {
+  background: var(--surface);
 }
 .client-detail-window .drawer-top {
   min-height: 68px;
@@ -2163,21 +2401,18 @@ input[type="checkbox"]:focus {
 .client-detail-window .drawer-tags .tag {
   font-size: 13px;
 }
-/* Match the native form's compact controls without stretching across the window. */
 .client-detail-grid {
   display: grid;
-  grid-template-columns: minmax(0, 614fr) minmax(0, 542fr);
-  max-width: 1188px;
-  margin-inline: auto;
-  gap: 16px 32px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
   align-items: start;
 }
 .client-detail-grid .form-field {
   margin: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 360px);
+  grid-template-columns: clamp(128px, 13vw, 192px) minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
   font-size: 14px;
   font-weight: 400;
@@ -2198,21 +2433,6 @@ input[type="checkbox"]:focus {
 }
 .client-detail-window .client-detail-grid textarea {
   height: 100px;
-}
-.client-detail-window .client-choice-control {
-  min-height: 36px;
-  box-sizing: border-box;
-  padding: 4px 10px;
-}
-.client-detail-window [data-detail-field="types"] .client-choice-control {
-  min-height: 68px;
-  align-content: flex-start;
-}
-.client-detail-window
-  .client-choice-control
-  input:not([type="checkbox"]):not([type="radio"]) {
-  height: 26px;
-  padding: 0;
 }
 .client-detail-window .client-choice-chip,
 .client-detail-window .client-choice-menu {
@@ -2243,26 +2463,21 @@ input[type="checkbox"]:focus {
 .detail-field-column {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
 }
 .detail-notices {
   grid-column: 1 / -1;
 }
 @media (max-width: 1200px) {
-  .client-detail-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 24px;
-  }
   .client-detail-grid .form-field {
-    grid-template-columns: 1fr;
-    gap: 8px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 640px) {
   .client-detail-grid {
     grid-template-columns: minmax(0, 1fr);
-    gap: 24px;
+    gap: 16px;
   }
 }
 
@@ -2271,21 +2486,6 @@ input[type="checkbox"]:focus {
   --dropdown-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cpath d='m4 6 4 4 4-4' fill='none' stroke='%23758094' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 
-.client-choice-control {
-  position: relative;
-  padding-right: 40px;
-}
-.client-choice-chevron {
-  position: absolute;
-  right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
-  font-size: 0;
-  background: var(--dropdown-chevron) center / 16px 16px no-repeat;
-  pointer-events: none;
-}
 
 .client-detail-shell {
   height: 100%;
@@ -2299,56 +2499,27 @@ input[type="checkbox"]:focus {
   margin: 0;
   min-width: 0;
 }
-.inline-meeting-notes {
-  margin-top: 32px;
-  padding-top: 24px;
+.client-subforms {
+  margin-top: var(--layout-section-gap);
   border-top: 1px solid #e1e5ed;
 }
-.inline-meeting-notes .subform-layout {
-  display: block;
-}
-.inline-meeting-notes .subform-content {
-  padding: 0;
-  overflow: visible;
-}
-.inline-meeting-notes .subform-fields {
-  gap: 20px;
-}
-.inline-meeting-notes .subform-row-editor {
-  max-width: 1068px;
-}
-
-/* Center the title and notes section on the same content bounds as the fields. */
-.client-detail-window .drawer-body > .eyebrow {
-  display: block;
-  max-width: 1188px;
-  margin-inline: auto;
-}
-.client-detail-window .drawer-body > h2,
-.client-detail-window .drawer-tags,
-.client-detail-window .inline-meeting-notes {
-  max-width: 1188px;
-  margin-inline: auto;
+.client-subforms .subform-fields {
+  gap: 16px;
 }
 
 .meeting-row-actions {
   display: flex;
   gap: 8px;
 }
-.meeting-add-new {
-  display: block;
-  margin: 20px auto 28px;
-  background: transparent;
-  border: 0;
-  color: #ea580c;
-  font-size: 14px;
-  padding: 10px 16px;
+/* Keep row geometry and tab order intact while hiding actions at rest. */
+@media (hover: hover) and (pointer: fine) {
+  .subform-row-list > article:not(:hover, :focus-within) > .action-icon,
+  .meeting-timeline-entry:not(:hover, :focus-within) .meeting-row-actions,
+  .bom-table tr:not(:hover, :focus-within) .bom-row-selection input {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
-.meeting-add-new:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
 .column-match-control {
   display: inline-flex;
   align-items: center;
@@ -2394,13 +2565,6 @@ input[type="checkbox"]:focus {
 }
 .column-search-chips > span {
   max-width: 100%;
-}
-
-.inline-meeting-notes .meeting-add-button {
-  width: 32px;
-  min-width: 32px;
-  height: 32px;
-  padding: 0;
 }
 
 .meeting-note-window {
@@ -2519,8 +2683,8 @@ input[type="checkbox"]:focus {
   line-height: 1.6;
 }
 .meeting-timeline-empty {
-  padding: 24px 0;
-  color: #778195;
+  padding: 12px 0;
+  color: var(--text-secondary);
   font-size: 14px;
   text-align: center;
 }
@@ -2645,13 +2809,9 @@ tbody tr td.name-cell.follow-up-due-soon {
   }
 }
 @media (max-width: 480px) {
-  .drawer.client-detail-window,
   .client-create-window {
     width: calc(100vw - 16px);
     max-height: calc(100dvh - 16px);
-  }
-  .drawer.client-detail-window {
-    height: calc(100dvh - 16px);
   }
   .client-create-window > header,
   .client-create-window footer {
@@ -2665,7 +2825,8 @@ tbody tr td.name-cell.follow-up-due-soon {
   .tools > .action-icon,
   .view-heading > .action-icon,
   .drawer-top .action-icon,
-  .client-create-window > header .action-icon {
+  .client-create-window > header .action-icon,
+  .subform-row-list .action-icon {
     min-width: 44px;
     min-height: 44px;
   }
@@ -2676,11 +2837,11 @@ tbody tr td.name-cell.follow-up-due-soon {
 :root {
   --motion-settle: cubic-bezier(0.16, 1, 0.3, 1);
 }
-:is(.client-detail-window, .client-create-window, .subform-dialog,
+:is(.client-detail-window, .client-create-window,
     .create-choice-window, .discard-client-dialog)[open] {
   animation: editor-open 220ms var(--motion-settle);
 }
-:is(.client-detail-window, .client-create-window, .subform-dialog,
+:is(.client-detail-window, .client-create-window,
     .create-choice-window, .discard-client-dialog)[open]::backdrop {
   animation: surface-appear 180ms ease-out;
 }
@@ -2711,9 +2872,9 @@ button {
 /* Keep feedback, but remove spatial motion and delayed disclosure. The normal
    styles are fully visible even if animations are disabled or interrupted. */
 @media (prefers-reduced-motion: reduce) {
-  :is(.client-detail-window, .client-create-window, .subform-dialog,
+  :is(.client-detail-window, .client-create-window,
       .create-choice-window, .discard-client-dialog)[open],
-  :is(.client-detail-window, .client-create-window, .subform-dialog,
+  :is(.client-detail-window, .client-create-window,
       .create-choice-window, .discard-client-dialog)[open]::backdrop,
   .popover, .column-search-popover, .client-choice-menu,
   .search-expanded input, .toast {
@@ -2774,11 +2935,9 @@ button {
   .toast { bottom: 108px; }
 }
 
-/* The row-to-window WAAPI transition owns this dialog's motion exclusively.
-   Without WAAPI, or with reduced motion, the native window opens immediately. */
+/* Open the full-viewport details immediately instead of animating a floating window. */
 .client-detail-window[open] {
   animation: none;
-  transform-origin: top left;
 }
 
 /* A larger label provides the hit area while retaining the compact blue checkbox. */
@@ -2931,7 +3090,6 @@ select:not([multiple]):not([size]),
   background-size: 16px 16px;
   padding-right: 40px;
 }
-.client-choice-control { position: relative; padding-right: 40px; }
 @media (forced-colors: active) {
   select:not([multiple]):not([size]),
   .client-detail-window .client-detail-grid select:not([multiple]):not([size]) {
@@ -2952,13 +3110,9 @@ select:not([multiple]):not([size]),
 .meeting-note-designed .subform-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px; }
 .meeting-note-designed .note-essentials .subform-fields { grid-template-columns: minmax(0, 280px) minmax(0, 1fr); gap: 16px; }
 .meeting-note-designed .subform-field { min-width: 0; font-size: 13px; gap: 8px; }
-.meeting-note-designed .subform-field input:not([type=checkbox]):not([type=radio]),
+.meeting-note-designed .subform-field input:not([type=checkbox]):not([type=radio]):not([role=combobox]),
 .meeting-note-designed .subform-field select { min-height: 42px; }
 .meeting-note-designed textarea { min-height: 80px; font-size: 14px; }
-.note-todo-lookup { display: flex; flex-direction: column; gap: 8px; }
-.note-todo-lookup > .action-icon { align-self: flex-start; }
-.note-selected-todos .subform-choice { background: #f7f8fb; padding: 12px; border-radius: 6px; margin: 0; }
-.note-todo-search-label { font-size: 13px; }
 .meeting-note-designed .subform-row-editor footer { margin: 28px -32px 0; padding: 24px 32px; z-index: 1; gap: 12px; }
 .meeting-note-designed .subform-row-editor footer .action-icon svg { display: none; }
 .meeting-note-designed .subform-row-editor footer .action-icon { min-height: 38px; font-size: 14px; padding: 8px 12px; }
@@ -2973,16 +3127,23 @@ select:not([multiple]):not([size]),
 }
 
 .subform-lookup-dropdown { min-width: 0; }
-.subform-lookup-control { position: relative; }
-.subform-lookup-control input { padding-right: 40px; }
-.subform-lookup-control > span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: #596579; }
-.subform-lookup-menu button[role=option] { display: flex; align-items: center; gap: 8px; }
-.subform-option-check { width: 16px; height: 16px; flex-shrink: 0; border: 1px solid #d9dce3; border-radius: 3px; display: grid; place-items: center; }
-.subform-lookup-menu button[aria-selected=true] .subform-option-check { color: white; background: #416ea8; border-color: #416ea8; }
-.subform-lookup-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-.subform-lookup-chips > span { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #d9dce3; border-radius: 5px; padding: 4px 6px; }
-.subform-lookup-chips button { display: inline-flex; padding: 2px; border: 0; background: transparent; }
-.subform-lookup-menu button[role=option] { justify-content: flex-start; color: #30323b; }
+.subform-lookup-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid #d9dce3;
+  border-radius: 5px;
+}
+.subform-lookup-chip > span { min-width: 0; overflow-wrap: anywhere; }
+.subform-lookup-chip > button {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+}
 
 /* Accepted live design: linked To-Dos first, lookup below, create action in the header. */
 .meeting-note-designed .todo-design { min-width: 0; gap: 12px; }
@@ -2991,11 +3152,6 @@ select:not([multiple]):not([size]),
 .todo-design small { font-size: 12px; color: #596579; font-weight: 400; margin-left: 6px; }
 .todo-design-header .action-icon { width: 32px; height: 32px; }
 .todo-design-search { min-width: 0; }
-.todo-design-search-control { display: flex; align-items: center; gap: 8px; border: 1px solid #ccd3df; border-radius: 5px; padding: 0 12px; background: white; }
-.todo-design-search-control > svg { flex-shrink: 0; color: #596579; }
-.todo-design-search-control input { border: 0; min-width: 0; box-shadow: none; background: transparent; padding: 10px 0; width: 100%; }
-.todo-design-search-control:focus-within { outline: 2px solid #fed7aa; border-color: #ea580c; }
-.todo-design-search-control input:focus { outline: none; box-shadow: none; }
 .todo-design-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; font-size: 14px; }
 .todo-design-row > span { flex: 1; overflow-wrap: anywhere; }
 .todo-design-row > svg { flex-shrink: 0; color: #416ea8; }
@@ -3007,26 +3163,19 @@ select:not([multiple]):not([size]),
 .todo-design-list .todo-design-linked { border-block: 1px solid #e1e5ed; }
 .todo-design-list .todo-design-row + .todo-design-row { border-top: 1px solid #e1e5ed; }
 .todo-design-link-area > span { display: block; font-size: 12px; color: #596579; margin-bottom: 8px; }
-.meeting-note-designed .todo-design-search-control input[role=combobox] { border: 0; border-radius: 0; padding: 10px 0; background: transparent; outline: none; box-shadow: none; }
-.todo-design-search .client-choice-menu [role=option] { justify-content: flex-start; }
 
 /* Keep lookup text and action targets readable in the note / To-Do flow. */
 .todo-design-header > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
 .todo-design-header small { margin-left: 0; }
 .todo-design-row > span { min-width: 0; line-height: 1.5; }
-.subform-lookup-chips > span { max-width: 100%; overflow-wrap: anywhere; }
-.subform-lookup-chips button { flex-shrink: 0; }
-.client-create-window .subform-lookup-control input[role=combobox] { padding-right: 40px; }
-.todo-design-search-control:has(input:disabled) { background: #f4f5f8; }
 @media (min-width: 641px) and (max-width: 900px) {
   .note-context .subform-field > span { min-height: 36px; display: flex; align-items: end; }
 }
 @media (pointer: coarse) {
   .todo-design-header .action-icon,
   .todo-design-row .action-icon { min-width: 44px; width: 44px; min-height: 44px; height: 44px; }
-  .subform-lookup-chips button { min-width: 44px; min-height: 44px; }
-  .subform-lookup-menu button[role=option],
-  .todo-design-search .client-choice-menu [role=option] { min-height: 44px; }
+  .subform-lookup-chip > button { min-width: 44px; min-height: 44px; }
+  .client-choice-menu [role=option] { min-height: 44px; }
 }
 @media (min-width: 641px) {
   .note-follow-up .subform-field > span { min-height: 32px; display: flex; align-items: center; }

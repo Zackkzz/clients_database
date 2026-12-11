@@ -1,5 +1,6 @@
 import { internalClientFields } from "./internal-client-fields";
 import type { ClientFormContext } from "./client-form-context";
+import { clientChannelSalesVisible } from "./client-load-rules";
 import { clientColumns, type ColumnKey } from "./model";
 
 const system = new Set<ColumnKey>([
@@ -29,11 +30,12 @@ export function workflowClientColumns(
   return clientColumns.filter(({ key }) => {
     if (system.has(key) || internalClientFields.has(key)) return false;
     if (channelSales.has(key)) {
-      if (context?.teamId !== "3932750000196993014") return false;
-      if (key === "field:Follow_Up_Frequency" && !context.sales) return false;
+      if (!clientChannelSalesVisible(context)) return false;
+      if (key === "field:Follow_Up_Frequency" && context?.teamCategory !== "sales")
+        return false;
     }
     if (key === "field:Service_Ticket_Default")
-      return context === null || context?.sales === false;
+      return context !== undefined && context?.teamCategory !== "sales";
     if (key === "state") return hasSavedState;
     return true;
   });

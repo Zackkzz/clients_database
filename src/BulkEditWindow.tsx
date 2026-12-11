@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { IconButton } from "./IconButton";
-import { SubformLookupDropdown } from "./SubformLookupDropdown";
+import { FormChoiceDropdown, SubformLookupDropdown } from "./SubformLookupDropdown";
 import { useConfirmation } from "./useConfirmation";
 import { useCountryStates } from "./useCountryStates";
 import {
@@ -213,21 +213,18 @@ export function BulkEditWindow({
                     <div className="bulk-field-control">
                       {field.key === "priority" && (
                         <>
-                          <select
-                            aria-label="New Priority"
+                          <FormChoiceDropdown
+                            label="New Priority"
                             value={changes.priority}
-                            onChange={(e) =>
+                            options={priorityChoices.map((value) => ({ id: value, label: value }))}
+                            clearLabel="Clear priority"
+                            onChange={(next) =>
                               setChanges((old) => ({
                                 ...old,
-                                priority: e.target.value,
+                                priority: next,
                               }))
                             }
-                          >
-                            <option value="">Clear priority</option>
-                            {priorityChoices.map((tier) => (
-                              <option key={tier}>{tier}</option>
-                            ))}
-                          </select>
+                          />
                           <small>
                             Follow-up timing will use the selected tier’s
                             configured interval.
@@ -242,6 +239,7 @@ export function BulkEditWindow({
                             selected={changes.typeIds}
                             multiple
                             disabled={busy}
+                            loading={!lookups && !lookupError}
                             onChange={(value) =>
                               setChanges((old) => ({
                                 ...old,
@@ -258,24 +256,19 @@ export function BulkEditWindow({
                       )}
                       {field.key === "country" && (
                         <>
-                          <select
-                            aria-label="New Country"
+                          <FormChoiceDropdown
+                            label="New Country"
                             value={changes.countryId}
-                            onChange={(e) =>
+                            options={lookups?.countries ?? []}
+                            loading={!lookups && !lookupError}
+                            onChange={(next) =>
                               setChanges((old) => ({
                                 ...old,
-                                countryId: e.target.value,
+                                countryId: next,
                                 state: "",
                               }))
                             }
-                          >
-                            <option value="">Select country</option>
-                            {lookups?.countries.map((option) => (
-                              <option key={option.id} value={option.id}>
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
+                          />
                           <small>
                             State will be cleared unless you also choose a
                             replacement below.
@@ -289,28 +282,24 @@ export function BulkEditWindow({
                               Selected clients have different or missing
                               countries. Enable Country and choose one first.
                             </p>
-                          ) : states.loading ? (
-                            <p role="status">Loading states…</p>
                           ) : states.error ? (
                             <p role="alert" className="error">
                               {states.error}
                             </p>
                           ) : (
-                            <select
-                              aria-label="New State"
+                            <FormChoiceDropdown
+                              label="New State"
                               value={changes.state}
-                              onChange={(e) =>
+                              options={states.choices.map((value) => ({ id: value, label: value }))}
+                              loading={states.loading}
+                              clearLabel="Clear state"
+                              onChange={(next) =>
                                 setChanges((old) => ({
                                   ...old,
-                                  state: e.target.value,
+                                  state: next,
                                 }))
                               }
-                            >
-                              <option value="">Clear state</option>
-                              {states.choices.map((state) => (
-                                <option key={state}>{state}</option>
-                              ))}
-                            </select>
+                            />
                           )}
                         </>
                       )}

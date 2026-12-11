@@ -1,7 +1,6 @@
 import { BulkEditWindow } from "./BulkEditWindow";
 import { applyBulkPatch } from "./bulk-edit";
 import { useConfirmation } from "./useConfirmation";
-import { clientWindowMotion } from "./client-window-motion";
 import { ClientDetailGrid } from "./ClientDetailGrid";
 import {
   followUpStatus,
@@ -11,17 +10,22 @@ import {
 } from "./follow-ups";
 import { customerTypeColors } from "./customer-type-colors";
 import { ClientChoiceDropdown } from "./ClientChoiceDropdown";
+import { FormChoiceDropdown } from "./SubformLookupDropdown";
 import { parseFormFields } from "./client-create/metadata";
 import { customerFields } from "./client-fields";
 import { renderClientDetailFields } from "./ClientDetailFields";
 import { CreateClientWindow } from "./CreateClientWindow";
 import { groupClientLayers, groupingFields, type GroupField } from "./grouping";
 import { workflowClientColumns } from "./column-visibility";
-import type { ClientFormContext } from "./client-form-context";
-import { clientStateVisible } from "./client-load-rules";
-import { fetchClientFormContext } from "./client-form-context";
 import {
-  fetchCountryStates,
+  createClientFormContextLoader,
+  fetchClientFormContext,
+  type ClientFormContext,
+} from "./client-form-context";
+import { classifyTeam, creatorTeams } from "./team-reference";
+import { clientStateVisible } from "./client-load-rules";
+import {
+  countryStateChoices,
   fetchFollowUpFrequency,
   stateSelectionError,
 } from "./form-rules";
@@ -51,7 +55,12 @@ import {
 } from "./filters";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { createRepository, loadSdk, type ClientLoadProgress } from "./api";
+import {
+  createRepository,
+  isCreatorAccessDenied,
+  loadSdk,
+  type ClientLoadProgress,
+} from "./api";
 import {
   columns,
   clientColumns,
@@ -74,15 +83,20 @@ const params = new URLSearchParams(location.search);
 // Demo must be explicitly requested. A deployed widget always starts with portal data.
 const defaultHiddenColumns = clientColumns.slice(8).map((column) => column.key);
 const mode = params.get("demo") === "1" ? "demo" : "zoho";
-const repository = createRepository(mode);
-const loadFormContext = () =>
+const formContextLoader = createClientFormContextLoader(
   mode === "demo"
-    ? Promise.resolve({ teamId: "3932750000196993014", sales: true })
-    : fetchClientFormContext();
-const loadCountryStates = (id: string) =>
+    ? async () =>
+        classifyTeam(
+          creatorTeams.channelSales.id,
+          creatorTeams.channelSales.name,
+        )
+    : fetchClientFormContext,
+);
+const repository = createRepository(mode, loadSdk, formContextLoader.load);
+const loadCountryStates =
   mode === "demo"
-    ? Promise.resolve(id === "demo-au" ? [...stateChoices] : [])
-    : fetchCountryStates(id);
+    ? async (id: string) => (id === "demo-au" ? [...stateChoices] : [])
+    : countryStateChoices.load;
 const subformStore =
   mode === "demo" ? createDemoSubformStore() : createPortalSubformStore();
 const preferenceStore =
@@ -134,13 +148,17 @@ async function loadFollowUpIntervals() {
         ] as const,
     ),
   );
+  const failures = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  );
   return {
     days: Object.fromEntries(
       results.flatMap((result) =>
         result.status === "fulfilled" ? [result.value] : [],
       ),
     ),
-    warning: results.some((result) => result.status === "rejected")
+    restricted: failures.some(isCreatorAccessDenied),
+    warning: failures.some((reason) => !isCreatorAccessDenied(reason))
       ? "Some follow-up intervals could not be loaded from Meta_Data_Client. Refresh to retry; affected dated clients cannot be classified."
       : "",
   };
@@ -233,11 +251,15 @@ function CellEditor({
 function RecordDrawer({
   clients,
   client,
-  onClose: onClosed,
+  onClose,
   opener,
   onSave,
   onDelete,
-  onMeetingChanged,
+  onRefresh,
+  onSubformChanged,
+  detailContext,
+  detailContextError,
+  onRetryFormContext,
   creating = false,
 }: {
   client: Client;
@@ -246,37 +268,15 @@ function RecordDrawer({
   opener: HTMLElement | null;
   onSave: (patch: Partial<Client>) => Promise<void>;
   onDelete?: () => Promise<void>;
-  onMeetingChanged: () => void | Promise<void>;
+  onRefresh: () => Promise<Client[] | undefined>;
+  onSubformChanged: () => void | Promise<void>;
+  detailContext?: ClientFormContext | null;
+  detailContextError: string;
+  onRetryFormContext: () => void;
   creating?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const motion = useRef<ReturnType<typeof clientWindowMotion> | null>(null);
-  const onClose = () => {
-    if (motion.current) void motion.current.close(onClosed);
-    else onClosed();
-  };
-  const [detailContext, setDetailContext] =
-    useState<ClientFormContext | null>();
-  const [detailContextError, setDetailContextError] = useState("");
-  useEffect(() => {
-    let canceled = false;
-    loadFormContext()
-      .then((context) => {
-        if (!canceled) setDetailContext(context);
-      })
-      .catch((reason) => {
-        if (!canceled)
-          setDetailContextError(
-            reason instanceof Error
-              ? reason.message
-              : "Could not load Client form visibility.",
-          );
-      });
-    return () => {
-      canceled = true;
-    };
-  }, []);
-  const [meetingEditing, setMeetingEditing] = useState(false);
+  const [subformEditing, setSubformEditing] = useState(false);
   const [draft, setDraft] = useState<Client>({
     ...client,
     detailChanges: undefined,
@@ -290,19 +290,28 @@ function RecordDrawer({
   }, [client.raw?.Last_Meeting]);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshVersion, setRefreshVersion] = useState(0);
   useEffect(() => {
     const node = dialog.current;
     if (!node) return;
     node.showModal();
-    motion.current = clientWindowMotion(node, opener);
-    return () => motion.current?.dispose();
+    return () => {
+      node.close();
+      const destination = opener?.isConnected
+        ? opener
+        : (document.querySelector<HTMLElement>(
+            `.open-record[data-client-id="${CSS.escape(client.id)}"]`,
+          ) ?? document.querySelector<HTMLElement>(".refresh-button"));
+      destination?.focus({ preventScroll: true });
+    };
   }, []);
   const [lookups, setLookups] = useState<ClientLookups | null>(null);
   const [lookupError, setLookupError] = useState("");
-  async function loadOptions() {
+  async function loadOptions(availableClients = clients) {
     setLookupError("");
     try {
-      setLookups(await repository.lookups(clients));
+      setLookups(await repository.lookups(availableClients));
     } catch {
       setLookupError(
         "Could not read country and customer-type options from the loaded clients. Retry loading options.",
@@ -315,6 +324,7 @@ function RecordDrawer({
   const countryStates = useCountryStates(
     draft.countryId ?? "",
     loadCountryStates,
+    refreshVersion,
   );
   const priorityRequest = useRef(0);
   const [priorityPending, setPriorityPending] = useState(false);
@@ -370,15 +380,44 @@ function RecordDrawer({
     draft.countryId !== client.countryId ||
     JSON.stringify(draft.typeIds) !== JSON.stringify(client.typeIds);
   const { confirm, confirmation } = useConfirmation();
+  const refreshDisabled = saving || refreshing || dirty || subformEditing;
+  async function refreshDetails() {
+    if (refreshDisabled) return;
+    setRefreshing(true);
+    setError("");
+    try {
+      subformStore.clearEditorCache();
+      countryStateChoices.clear();
+      onRetryFormContext();
+      const records = await onRefresh();
+      if (!records)
+        throw new Error("Could not refresh client details. Try again.");
+      const refreshedClient = records.find((record) => record.id === client.id);
+      if (!refreshedClient) return;
+      setDraft({ ...refreshedClient, detailChanges: undefined });
+      setCountryInput(false);
+      setPriorityError("");
+      setRefreshVersion((version) => version + 1);
+      await loadOptions(records);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "Could not refresh client details. Try again.",
+      );
+    } finally {
+      setRefreshing(false);
+    }
+  }
   async function close() {
-    if (saving || meetingEditing) return;
+    if (saving || refreshing || subformEditing) return;
     if (
       !dirty ||
       (await confirm({
         title: creating ? "Discard new client?" : "Discard client changes?",
         description: creating
           ? "Your unsaved client details will be lost."
-          : `Your unsaved changes to ${client.name} will be lost. Saved meeting notes and To-Dos will be kept.`,
+          : `Your unsaved changes to ${client.name} will be lost. Saved subform records and To-Dos will be kept.`,
         confirmLabel: "Discard",
       }))
     )
@@ -400,7 +439,12 @@ function RecordDrawer({
         onSubmit={async (e) => {
           e.preventDefault();
           setError("");
-          if (meetingEditing || priorityPending || priorityError) return;
+          if (refreshing || subformEditing || priorityPending || priorityError)
+            return;
+          if (lookups && !draft.countryId) {
+            setError("Choose a country.");
+            return;
+          }
           if (needsStateCheck) {
             const invalid =
               countryStates.error ||
@@ -453,12 +497,24 @@ function RecordDrawer({
           <span>
             <Icon name="briefcase" /> Client details
           </span>
-          <IconButton
-            type="button"
-            onClick={close}
-            label="Close client details"
-            icon="close"
-          />
+          <div className="drawer-top-actions">
+            {!creating && (
+              <IconButton
+                type="button"
+                onClick={() => void refreshDetails()}
+                disabled={refreshDisabled}
+                label="Refresh client details"
+                icon="refresh"
+              />
+            )}
+            <IconButton
+              type="button"
+              onClick={close}
+              disabled={refreshing}
+              label="Close client details"
+              icon="close"
+            />
+          </div>
         </div>
         <div className="drawer-body">
           <h2 id="record-title">{creating ? "New client" : client.name}</h2>
@@ -468,6 +524,7 @@ function RecordDrawer({
               <Tag key={type} value={type} type />
             ))}
           </div>
+          {refreshing && <p role="status">Refreshing client details…</p>}
           {detailContextError && (
             <p className="error" role="alert">
               {detailContextError}
@@ -476,7 +533,7 @@ function RecordDrawer({
           <form id="client-detail-form">
             <fieldset
               className="detail-fields-container"
-              disabled={saving || meetingEditing}
+              disabled={saving || refreshing || subformEditing}
             >
               <ClientDetailGrid>
                 {renderClientDetailFields({
@@ -522,7 +579,7 @@ function RecordDrawer({
                         rows={5}
                         maxLength={textLimits.note}
                         value={draft.note}
-                        disabled={saving || meetingEditing}
+                        disabled={saving || subformEditing}
                         onChange={(e) =>
                           setDraft({ ...draft, note: e.target.value })
                         }
@@ -544,7 +601,7 @@ function RecordDrawer({
                             : undefined
                         }
                         required={key === "name"}
-                        disabled={saving || meetingEditing}
+                        disabled={saving || subformEditing}
                         onChange={(e) =>
                           setDraft({ ...draft, [key]: e.target.value })
                         }
@@ -563,57 +620,47 @@ function RecordDrawer({
                     />
                   </div>
                 )}
-                <label className="form-field" data-detail-field="country">
-                  Country *
-                  <select
-                    required
+                <div className="form-field" data-detail-field="country">
+                  <label htmlFor="detail-country">Country *</label>
+                  <FormChoiceDropdown
+                    inputId="detail-country"
+                    label="Country"
                     value={draft.countryId || ""}
                     disabled={saving || !lookups}
-                    onChange={(e) => {
+                    loading={!lookups && !lookupError}
+                    options={[
+                      ...(draft.countryId && !lookups?.countries.some((o) => o.id === draft.countryId)
+                        ? [{ id: draft.countryId, label: draft.country || "Current country" }]
+                        : []),
+                      ...(lookups?.countries ?? []),
+                    ]}
+                    onChange={(next) => {
                       setCountryInput(true);
                       const option = lookups?.countries.find(
-                        (o) => o.id === e.target.value,
+                        (o) => o.id === next,
                       );
                       setDraft({
                         ...draft,
-                        countryId: e.target.value,
+                        countryId: next,
                         country: option?.label ?? "",
                         countryCode: option?.code ?? "",
                         state: "",
                       });
                     }}
-                  >
-                    <option value="">
-                      {lookups ? "Select country" : "Loading countries…"}
-                    </option>
-                    {draft.countryId &&
-                      !lookups?.countries.some(
-                        (o) => o.id === draft.countryId,
-                      ) && (
-                        <option value={draft.countryId}>
-                          {draft.country || "Current country"}
-                        </option>
-                      )}
-                    {lookups?.countries.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="form-field" data-detail-field="priority">
-                  Priority tier
-                  <select
+                  />
+                </div>
+                <div className="form-field" data-detail-field="priority">
+                  <label htmlFor="detail-priority">Priority tier</label>
+                  <FormChoiceDropdown
+                    inputId="detail-priority"
+                    label="Priority tier"
                     value={draft.priority}
-                    disabled={saving || meetingEditing}
-                    onChange={(e) => void changePriority(e.target.value)}
-                  >
-                    <option value="">Unassigned</option>
-                    {priorityChoices.map((value) => (
-                      <option key={value}>{value}</option>
-                    ))}
-                  </select>
-                </label>
+                    options={priorityChoices.map((value) => ({ id: value, label: value }))}
+                    clearLabel="Unassigned"
+                    disabled={saving || subformEditing}
+                    onChange={(next) => void changePriority(next)}
+                  />
+                </div>
                 {priorityPending && (
                   <p role="status">Updating follow-up frequency…</p>
                 )}
@@ -627,45 +674,41 @@ function RecordDrawer({
                     {countryStates.error}
                   </p>
                 )}
-                {draft.countryId && countryStates.loading && (
-                  <p role="status">Loading states…</p>
-                )}
-                {clientStateVisible(
+                {(countryStates.loading || clientStateVisible(
                   creating ? "create" : "edit",
                   client.state,
                   countryInput,
                   draft.countryId ?? "",
                   countryStates.choices,
-                ) && (
-                  <label className="form-field" data-detail-field="state">
-                    State
-                    <select
+                )) && (
+                  <div className="form-field" data-detail-field="state">
+                    <label htmlFor="detail-state">State</label>
+                    <FormChoiceDropdown
+                      inputId="detail-state"
+                      label="State"
                       value={draft.state}
+                      loading={countryStates.loading}
+                      options={[
+                        ...(draft.state && !countryStates.choices.includes(draft.state)
+                          ? [{ id: draft.state, label: `${draft.state} (current)` }]
+                          : []),
+                        ...countryStates.choices.map((value) => ({ id: value, label: value })),
+                      ]}
+                      clearLabel="Unassigned"
                       disabled={
                         saving || countryStates.loading || !!countryStates.error
                       }
-                      onChange={(e) =>
-                        setDraft({ ...draft, state: e.target.value })
+                      onChange={(next) =>
+                        setDraft({ ...draft, state: next })
                       }
-                    >
-                      <option value="">Unassigned</option>
-                      {draft.state &&
-                        !countryStates.choices.includes(draft.state) && (
-                          <option value={draft.state}>
-                            {draft.state} (current)
-                          </option>
-                        )}
-                      {countryStates.choices.map((value) => (
-                        <option key={value}>{value}</option>
-                      ))}
-                    </select>
-                  </label>
+                    />
+                  </div>
                 )}
                 <div className="form-field" data-detail-field="types">
                   <span>Customer type</span>
                   <fieldset
                     className="detail-lookup"
-                    disabled={saving || meetingEditing}
+                    disabled={saving || subformEditing}
                   >
                     <ClientChoiceDropdown
                       field={parseFormFields({
@@ -695,30 +738,30 @@ function RecordDrawer({
               </ClientDetailGrid>
             </fieldset>
           </form>
-          {meetingEditing && (
+          {subformEditing && (
             <p role="status">
-              Save or cancel the Meeting Note row before closing or saving
+              Save or cancel the current subform row before closing or saving
               client details.
             </p>
           )}
           {dirty && (
             <p className="muted">
-              Save your Client changes before editing Meeting Notes.
+              Save your Client changes before editing subforms.
             </p>
           )}
           <fieldset
             className="detail-fields-container"
-            disabled={saving || dirty}
+            disabled={saving || refreshing || dirty}
           >
             <SubformEditor
-              inlineMeetingNote
               client={client}
               store={subformStore}
-              loadFormContext={loadFormContext}
+              formContext={detailContext}
+              contextError={detailContextError}
+              refreshVersion={refreshVersion}
               loadCountryStates={loadCountryStates}
-              onClose={() => {}}
-              onChanged={onMeetingChanged}
-              onEditingChange={setMeetingEditing}
+              onChanged={onSubformChanged}
+              onEditingChange={setSubformEditing}
             />
           </fieldset>
           {error && (
@@ -732,7 +775,7 @@ function RecordDrawer({
             <IconButton
               type="button"
               className="danger delete-button"
-              disabled={saving || meetingEditing}
+              disabled={saving || refreshing || subformEditing}
               onClick={async () => {
                 if (
                   !(await confirm({
@@ -761,16 +804,17 @@ function RecordDrawer({
           <IconButton
             type="button"
             onClick={close}
-            disabled={saving || meetingEditing}
+            disabled={saving || refreshing || subformEditing}
             label="Cancel"
             icon="close"
           />
           <IconButton
             className={`primary${creating ? " orange-action" : ""}`}
             disabled={
-              meetingEditing ||
+              subformEditing ||
               (!creating && !dirty) ||
               saving ||
+              refreshing ||
               stateBlocked ||
               priorityPending ||
               !!priorityError ||
@@ -796,11 +840,18 @@ function App() {
   const loadRequest = useRef<{
     records: Promise<Client[]>;
     intervals: ReturnType<typeof loadFollowUpIntervals>;
+    finished: Promise<Client[] | undefined>;
   } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [error, setError] = useState("");
-  const [followUpDays, setFollowUpDays] = useState<FollowUpDays>({});
-  const [followUpError, setFollowUpError] = useState("");
+  const [followUpIntervals, setFollowUpIntervals] = useState<
+    Awaited<ReturnType<typeof loadFollowUpIntervals>>
+  >({ days: {}, warning: "", restricted: false });
+  const {
+    days: followUpDays,
+    warning: followUpError,
+    restricted: followUpRestricted,
+  } = followUpIntervals;
   const [today, setToday] = useState(todayKey);
   useEffect(() => {
     const timer = window.setInterval(() => setToday(todayKey()), 60000);
@@ -827,11 +878,15 @@ function App() {
     useState<ClientFormContext | null>();
   const [columnContextError, setColumnContextError] = useState("");
   const [contextRetry, setContextRetry] = useState(0);
+  function retryFormContext() {
+    if (formContextLoader.clearFailure()) setContextRetry((value) => value + 1);
+  }
   useEffect(() => {
     let canceled = false;
     setColumnContext(undefined);
     setColumnContextError("");
-    loadFormContext()
+    formContextLoader
+      .load()
       .then((value) => {
         if (!canceled) setColumnContext(value);
       })
@@ -887,8 +942,8 @@ function App() {
     },
   );
 
-  async function load() {
-    if (loadRequest.current) return;
+  function load() {
+    if (loadRequest.current) return loadRequest.current.finished;
     setLoading(true);
     setError("");
     setLoadProgress(undefined);
@@ -896,27 +951,28 @@ function App() {
       records: repository.list(setLoadProgress),
       intervals: loadFollowUpIntervals(),
     };
-    loadRequest.current = request;
-    try {
-      const [records, intervals] = await Promise.all([
-        request.records,
-        request.intervals,
-      ]);
-      setFollowUpDays(intervals.days);
-      setFollowUpError(intervals.warning);
-      setClients(records);
-      setSelected(new Set());
-      setLoadProgress(undefined);
-    } catch (e) {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "Unable to load clients. Check your connection and permissions.",
-      );
-    } finally {
-      loadRequest.current = null;
-      setLoading(false);
-    }
+    const finished = Promise.all([request.records, request.intervals])
+      .then(([records, intervals]) => {
+        setFollowUpIntervals(intervals);
+        setClients(records);
+        setSelected(new Set());
+        setLoadProgress(undefined);
+        return records;
+      })
+      .catch((error: unknown) => {
+        setError(
+          error instanceof Error
+            ? error.message
+            : "Unable to load clients. Check your connection and permissions.",
+        );
+        return undefined;
+      })
+      .finally(() => {
+        loadRequest.current = null;
+        setLoading(false);
+      });
+    loadRequest.current = { ...request, finished };
+    return finished;
   }
   useEffect(() => {
     void load();
@@ -944,9 +1000,17 @@ function App() {
       document.removeEventListener("keydown", escape);
     };
   }, []);
+  const appliedConditions = useMemo(
+    () =>
+      followUpRestricted && conditions.followUp
+        ? { ...conditions, followUp: undefined }
+        : conditions,
+    [conditions, followUpRestricted],
+  );
   const filtered = useMemo(
-    () => matchingClients(clients, query, conditions, followUpDays, today),
-    [clients, query, conditions, followUpDays, today],
+    () =>
+      matchingClients(clients, query, appliedConditions, followUpDays, today),
+    [clients, query, appliedConditions, followUpDays, today],
   );
   const pageSize = 100;
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
@@ -1002,7 +1066,7 @@ function App() {
       : `Filtered by ${filteredFields.length} fields`;
   const hasFilters = Boolean(
     filters ||
-    conditions.followUp ||
+    appliedConditions.followUp ||
     query.search.trim() ||
     query.state ||
     query.priority ||
@@ -1040,7 +1104,7 @@ function App() {
       const request = loadRequest.current;
       if (request && hasUnloaded && includeUnloaded)
         records = await request.records;
-      if (request && scope === "filtered" && conditions.followUp) {
+      if (request && scope === "filtered" && appliedConditions.followUp) {
         days = (await request.intervals).days;
       }
     }
@@ -1051,7 +1115,7 @@ function App() {
             sort: query.sort,
             direction: query.direction,
           })
-        : matchingClients(records, query, conditions, days, today);
+        : matchingClients(records, query, appliedConditions, days, today);
     if (!rows.length)
       throw new Error("There are no records to export for this choice.");
     downloadCsv(rows, visible);
@@ -1089,9 +1153,12 @@ function App() {
     }
     await repository.update(id, normalized);
     if (priorityDays !== undefined)
-      setFollowUpDays((days) => ({
-        ...days,
-        [String(normalized.priority)]: priorityDays!,
+      setFollowUpIntervals((intervals) => ({
+        ...intervals,
+        days: {
+          ...intervals.days,
+          [String(normalized.priority)]: priorityDays!,
+        },
       }));
     setClients((rows) =>
       rows.map((row) => (row.id === id ? { ...row, ...normalized } : row)),
@@ -1184,7 +1251,10 @@ function App() {
             <IconButton
               className="refresh-button"
               disabled={loading || Boolean(editing)}
-              onClick={() => void load()}
+              onClick={() => {
+                countryStateChoices.clear();
+                void load();
+              }}
               label="Refresh clients"
               icon="refresh"
             />
@@ -1224,22 +1294,24 @@ function App() {
             inert={editing || !preferences.loaded ? true : undefined}
           >
             <div className="tools">
-              <select
-                aria-label="Follow-up filter"
-                value={conditions.followUp ?? ""}
-                disabled={loading}
-                onChange={(event) =>
-                  setConditions((old) => ({
-                    ...old,
-                    followUp: (event.target.value ||
-                      undefined) as FilterGroup["followUp"],
-                  }))
-                }
-              >
-                <option value="">All follow-ups</option>
-                <option value="overdue">Overdue follow-ups</option>
-                <option value="due-soon">Follow-ups due in 7 days</option>
-              </select>
+              {!followUpRestricted && (
+                <select
+                  aria-label="Follow-up filter"
+                  value={conditions.followUp ?? ""}
+                  disabled={loading}
+                  onChange={(event) =>
+                    setConditions((old) => ({
+                      ...old,
+                      followUp: (event.target.value ||
+                        undefined) as FilterGroup["followUp"],
+                    }))
+                  }
+                >
+                  <option value="">All follow-ups</option>
+                  <option value="overdue">Overdue follow-ups</option>
+                  <option value="due-soon">Follow-ups due in 7 days</option>
+                </select>
+              )}
               <IconButton
                 className={hiddenCount ? "tool active-tool" : "tool"}
                 onClick={() => setPanel(panel === "fields" ? null : "fields")}
@@ -1363,7 +1435,7 @@ function App() {
                         <IconButton
                           label="Retry field visibility"
                           icon="refresh"
-                          onClick={() => setContextRetry((value) => value + 1)}
+                          onClick={retryFormContext}
                         />
                       </p>
                     ) : columnContext === undefined ? (
@@ -1630,10 +1702,11 @@ function App() {
             />
           </div>
           {(followUpError ||
-            clients.some(
-              (client) =>
-                followUpStatus(client, followUpDays, today) === "unknown",
-            )) &&
+            (!followUpRestricted &&
+              clients.some(
+                (client) =>
+                  followUpStatus(client, followUpDays, today) === "unknown",
+              ))) &&
             !loading && (
               <div className="preference-error" role="status">
                 {followUpError ||
@@ -2060,6 +2133,7 @@ function App() {
                                     {c.key === "name" && (
                                       <IconButton
                                         className="open-record"
+                                        data-client-id={client.id}
                                         disabled={Boolean(editing)}
                                         onClick={(event) => {
                                           recordOpener.current =
@@ -2166,6 +2240,8 @@ function App() {
       {creating && (
         <CreateClientWindow
           demo={mode === "demo"}
+          loadFormContext={formContextLoader.load}
+          onRetryFormContext={retryFormContext}
           onClose={() => setCreating(false)}
           onCreated={(created) => {
             setClients((rows) => [...rows, created]);
@@ -2241,11 +2317,14 @@ function App() {
               savedIds.size &&
               patch.detailChanges?.Follow_Up_Frequency !== undefined
             )
-              setFollowUpDays((previous) => ({
-                ...previous,
-                [patch.priority!]: Number(
-                  patch.detailChanges!.Follow_Up_Frequency,
-                ),
+              setFollowUpIntervals((intervals) => ({
+                ...intervals,
+                days: {
+                  ...intervals.days,
+                  [patch.priority!]: Number(
+                    patch.detailChanges!.Follow_Up_Frequency,
+                  ),
+                },
               }));
             if (
               mode !== "demo" &&
@@ -2268,8 +2347,14 @@ function App() {
           clients={clients}
           key={active.id}
           client={active}
+          detailContext={columnContext}
+          detailContextError={columnContextError}
+          onRetryFormContext={retryFormContext}
           opener={recordOpener.current}
-          onMeetingChanged={() => load()}
+          onRefresh={load}
+          onSubformChanged={async () => {
+            await load();
+          }}
           onClose={() => setActiveId(null)}
           onSave={(patch) => save(active.id, patch)}
           onDelete={async () => {

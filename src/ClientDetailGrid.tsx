@@ -5,6 +5,7 @@ const left = [
   "priority",
   "types",
   "Distributors",
+  "Service_Ticket_Default",
   "Main_Product_Used",
   "Follow_Up_Frequency",
   "Last_Meeting",
@@ -25,7 +26,8 @@ const right = [
   "Switch_to_Sungrow",
   "Used_Sungrow_Before",
 ];
-/** Independent columns keep compact field flow and preserve DOM/tab order on mobile. */
+const ordered = new Set([...left, ...right]);
+/** Keep the preferred column order and retain any fields supplied without a placement. */
 export function ClientDetailGrid({ children }: { children: ReactNode }) {
   const fields = new Map<string, ReactNode>();
   const notices: ReactNode[] = [];
@@ -44,6 +46,9 @@ export function ClientDetailGrid({ children }: { children: ReactNode }) {
       </div>
       <div className="detail-field-column">
         {right.map((key) => fields.get(key))}
+        {Array.from(fields, ([key, field]) =>
+          ordered.has(key) ? null : field,
+        )}
       </div>
     </div>
   );

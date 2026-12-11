@@ -1,3 +1,6 @@
+import type { ClientFormContext } from "./client-form-context";
+import { clientChannelSalesVisible } from "./client-load-rules";
+
 /** Unconditional Client-form restrictions from the 9 October 2026 application export.
  * Section-level team visibility is applied separately below; other input effects remain separate.
  * Staff follows the embedded Client controls even though persistence uses standard child APIs.
@@ -10,7 +13,9 @@ const hidden: Record<string, readonly string[]> = {
   C4: ["Linked_CSR", "Client_Business", "ABN", "Show_BOM", "BOM_Display"],
   PO: ["C4", "Project"],
   Project_Documents: ["Project", "C4"],
-  BOM: ["Project"],
+  // The Client BOM grid uses C4_Number_Project and Site_Project. The standalone
+  // BOM form also exposes record links and the Staff field set on creation.
+  BOM: ["Project", "C4", "Site", "Staff"],
   Project: [
     "Show_BOM",
     "BOM_Display",
@@ -43,17 +48,18 @@ export function assertSubformWritable(subform: string) {
  */
 export function isVisibleClientSubform(
   section: string,
-  context?: import("./client-form-context").ClientFormContext | null,
+  context?: ClientFormContext | null,
   event: "create" | "edit" = "edit",
 ): boolean {
   if (["BOM", "BOM_Stack_View"].includes(section)) return false;
   if (["Project", "C4", "PO", "Project_Documents"].includes(section))
     return event === "edit";
   if (section === "Meeting_Note")
-    return event === "create" || context?.teamId === "3932750000196993014";
+    return event === "create" || clientChannelSalesVisible(context);
   // The original Sales/non-Sales rules run only when staff.count() != 0.
-  if (section === "Leads") return context === null || context?.sales === true;
+  if (section === "Leads")
+    return context === null || context?.teamCategory === "sales";
   if (section === "Accounts")
-    return context === null || context?.sales === false;
+    return context !== undefined && context?.teamCategory !== "sales";
   return section === "Staff" || section === "Site";
 }

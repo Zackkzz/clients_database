@@ -1,12 +1,52 @@
 import { useLayoutEffect, useRef, type HTMLAttributes } from "react";
 
+const viewportInset = 8;
+const inputGap = 6;
+const maxMenuHeight = 300;
+
+function viewportBounds() {
+  const viewport = window.visualViewport;
+  return {
+    left: viewport?.offsetLeft ?? 0,
+    top: viewport?.offsetTop ?? 0,
+    width: viewport?.width ?? window.innerWidth,
+    height: viewport?.height ?? window.innerHeight,
+  };
+}
+
+/** Keep keyboard navigation inside the dropdown's scroll area. */
+export function revealDropdownOption(id: string) {
+  const option = document.getElementById(id);
+  const menu = option?.closest<HTMLElement>("[popover]");
+  if (!option || !menu) return;
+  const optionRect = option.getBoundingClientRect();
+  const contentTop = menu.getBoundingClientRect().top + menu.clientTop;
+  const { paddingTop, paddingBottom } = getComputedStyle(menu);
+  const top = contentTop + parseFloat(paddingTop);
+  const bottom = contentTop + menu.clientHeight - parseFloat(paddingBottom);
+  if (optionRect.top < top || optionRect.height > bottom - top) {
+    menu.scrollTop += Math.floor(optionRect.top - top);
+  } else if (optionRect.bottom > bottom) {
+    menu.scrollTop += Math.ceil(optionRect.bottom - bottom);
+  }
+}
+
+function availableBelow(
+  rect: DOMRect,
+  viewport: ReturnType<typeof viewportBounds>,
+) {
+  return Math.max(
+    0,
+    viewport.top + viewport.height - rect.bottom - inputGap - viewportInset,
+  );
+}
+
 /** Render directly after the input control. The top layer escapes table and dialog clipping. */
 export function FloatingDropdown({
   children,
   style,
-  placement = "auto",
   ...props
-}: HTMLAttributes<HTMLDivElement> & { placement?: "auto" | "bottom" }) {
+}: HTMLAttributes<HTMLDivElement>) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const menu = ref.current;
@@ -14,23 +54,22 @@ export function FloatingDropdown({
     if (!menu || !(anchor instanceof HTMLElement)) return;
     // Keep the DOM relationship intact for blur handling and modal focus containment.
     menu.showPopover?.();
-    function position() {
-      if (!menu || !anchor) return;
+    const position = () => {
       const rect = anchor.getBoundingClientRect();
-      const viewport = window.visualViewport;
-      const left = viewport?.offsetLeft ?? 0;
-      const top = viewport?.offsetTop ?? 0;
-      const width = viewport?.width ?? window.innerWidth;
-      const height = viewport?.height ?? window.innerHeight;
-      const below = Math.max(0, top + height - rect.bottom - 14);
-      const above = Math.max(0, rect.top - top - 14);
-      const upwards = placement === "auto" && below < 240 && above > below;
-      const limit = Math.min(300, upwards ? above : below);
-      menu.style.width = `${Math.min(rect.width, Math.max(0, width - 16))}px`;
-      menu.style.maxHeight = `${limit}px`;
-      menu.style.left = `${Math.max(left + 8, Math.min(rect.left, left + width - menu.offsetWidth - 8))}px`;
-      menu.style.top = `${upwards ? rect.top - menu.offsetHeight - 6 : rect.bottom + 6}px`;
-    }
+      const viewport = viewportBounds();
+      const width = Math.min(
+        rect.width,
+        Math.max(0, viewport.width - 2 * viewportInset),
+      );
+      const left = Math.max(
+        viewport.left + viewportInset,
+        Math.min(rect.left, viewport.left + viewport.width - width - viewportInset),
+      );
+      menu.style.width = `${width}px`;
+      menu.style.maxHeight = `${Math.min(maxMenuHeight, availableBelow(rect, viewport))}px`;
+      menu.style.left = `${left}px`;
+      menu.style.top = `${rect.bottom + inputGap}px`;
+    };
     position();
     const observer =
       typeof ResizeObserver === "undefined"
@@ -50,7 +89,7 @@ export function FloatingDropdown({
       window.visualViewport?.removeEventListener("scroll", position);
       if (menu.matches(":popover-open")) menu.hidePopover?.();
     };
-  }, [placement]);
+  }, []);
   return (
     <div
       {...props}
@@ -63,6 +102,7 @@ export function FloatingDropdown({
         right: "auto",
         bottom: "auto",
         boxSizing: "border-box",
+        overscrollBehaviorY: "contain",
       }}
     >
       {children}

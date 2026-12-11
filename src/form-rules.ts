@@ -51,6 +51,38 @@ export async function fetchCountryStates(
     );
   return decodeCountryStates(response.data[0]);
 }
+
+/** Share state choices across editors in the same widget session. */
+export function createCountryStateLoader(read = fetchCountryStates) {
+  const cache = new Map<string, { expires: number; request: Promise<string[]> }>();
+  const ttl = 5 * 60_000;
+  return {
+    async load(countryId: string) {
+      if (!countryId) return [];
+      const cached = cache.get(countryId);
+      if (cached && cached.expires > Date.now()) return [...await cached.request];
+      const entry = {
+        expires: Infinity,
+        request: Promise.resolve().then(() => read(countryId)),
+      };
+      cache.set(countryId, entry);
+      try {
+        const states = await entry.request;
+        entry.expires = Date.now() + ttl;
+        return [...states];
+      } catch (error) {
+        if (cache.get(countryId) === entry) cache.delete(countryId);
+        throw error;
+      }
+    },
+    clear() {
+      cache.clear();
+    },
+  };
+}
+
+export const countryStateChoices = createCountryStateLoader();
+
 export async function fetchFollowUpFrequency(
   priority: string,
   getApi: () => Promise<CreatorData> = loadSdk,

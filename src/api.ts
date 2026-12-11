@@ -27,6 +27,13 @@ export interface CreatorData {
   updateRecordById(config: Record<string, unknown>): Promise<ApiResponse>;
   addRecords(config: Record<string, unknown>): Promise<ApiResponse>;
   deleteRecordById(config: Record<string, unknown>): Promise<ApiResponse>;
+  invokeCustomApi?(config: {
+    workspace_name: string;
+    api_name: string;
+    http_method: "GET";
+    public_key: string;
+    query_params: string;
+  }): Promise<unknown>;
 }
 declare global {
   interface Window {
@@ -66,8 +73,16 @@ export class DataError extends Error {
   }
 }
 
-/** SDK failures may be plain objects or contain JSON inside responseText. */
-function responseBody(value: unknown): Record<string, unknown> {
+/** Recognize Creator component and record access restrictions for optional features. */
+export function isCreatorAccessDenied(reason: unknown): boolean {
+  return (
+    reason instanceof DataError &&
+    [1100, 2897, 2898, 2899].includes(Number(reason.code))
+  );
+}
+
+/** SDK responses may be plain objects or contain JSON inside responseText. */
+export function responseBody(value: unknown): Record<string, unknown> {
   let body = value;
   for (let depth = 0; depth < 4; depth++) {
     if (typeof body === "string") {

@@ -2,6 +2,7 @@ import { clientEditFieldVisible } from "./client-load-rules";
 import type { ClientFormContext } from "./client-form-context";
 import { lookupSelection } from "./lookup-selection";
 import { ClientChoiceDropdown } from "./ClientChoiceDropdown";
+import { FormChoiceDropdown } from "./SubformLookupDropdown";
 import { customerFields } from "./client-fields";
 import { parseFormFields } from "./client-create/metadata";
 import { displayValue, type Client } from "./model";
@@ -9,6 +10,7 @@ import { displayValue, type Client } from "./model";
 export const detailFieldNames = [
   "ABN",
   "Distributors",
+  "Service_Ticket_Default",
   "Postcode",
   "Main_Product_Used",
   "Follow_Up_Frequency",
@@ -48,16 +50,18 @@ export function renderClientDetailFields({
     .filter((field) => clientEditFieldVisible(field.name, context))
     .map((field) => {
       const value = client.raw?.[field.name];
+      const inputId = `detail-${field.name}`;
       return (
         <div
           className="form-field"
           data-detail-field={field.name}
           key={field.name}
         >
-          <label htmlFor={`detail-${field.name}`}>{field.label}</label>
+          <label htmlFor={inputId}>{field.label}</label>
           {field.lookup && !readonly.has(field.name) ? (
             <fieldset disabled={disabled} className="detail-lookup">
               <ClientChoiceDropdown
+                inputId={inputId}
                 field={field}
                 path={field.name}
                 demo={demo}
@@ -66,22 +70,18 @@ export function renderClientDetailFields({
               />
             </fieldset>
           ) : field.choices.length ? (
-            <select
-              id={`detail-${field.name}`}
+            <FormChoiceDropdown
+              inputId={inputId}
+              label={field.label}
+              options={field.choices.map(({ value, label }) => ({ id: value, label }))}
               disabled={disabled}
               value={String(value ?? "")}
-              onChange={(e) => change(field.name, e.target.value)}
-            >
-              <option value="">Select an option</option>
-              {field.choices.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
+              clearLabel="clear selection"
+              onChange={(next) => change(field.name, next)}
+            />
           ) : (
             <input
-              id={`detail-${field.name}`}
+              id={inputId}
               readOnly={readonly.has(field.name)}
               disabled={disabled}
               type={[5, 6, 7].includes(field.type) ? "number" : "text"}

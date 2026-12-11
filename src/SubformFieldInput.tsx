@@ -1,8 +1,6 @@
-import { SubformLookupDropdown } from "./SubformLookupDropdown";
-import { useState } from "react";
+import { FormChoiceDropdown, SubformLookupDropdown } from "./SubformLookupDropdown";
 import type { SubformField } from "./subform-schema";
 import { displayValue } from "./model";
-import { IconButton } from "./IconButton";
 import { subformLabel, type SubformValue } from "./subforms";
 
 export function FieldInput({
@@ -10,21 +8,20 @@ export function FieldInput({
   value,
   options,
   disabled,
+  loading = false,
+  inlineLookup = false,
   onChange,
   onFile,
-  onAddNew,
-  meetingNote = false,
 }: {
   field: SubformField;
   value: SubformValue | undefined;
   options: { id: string; label: string }[];
   disabled: boolean;
+  loading?: boolean;
+  inlineLookup?: boolean;
   onChange: (value: SubformValue) => void;
   onFile: (file: File | undefined) => void;
-  onAddNew?: () => void;
-  meetingNote?: boolean;
 }) {
-  const [search, setSearch] = useState("");
   const label = subformLabel(field);
   const multi = field.type === 14 || field.type === 15;
   if (field.type === 19)
@@ -41,15 +38,13 @@ export function FieldInput({
     );
   if (field.type === 16)
     return (
-      <select
-        aria-label={label}
+      <FormChoiceDropdown
+        label={label}
+        options={[{ id: "false", label: "No" }, { id: "true", label: "Yes" }]}
         value={String(value ?? false)}
         disabled={disabled}
-        onChange={(event) => onChange(event.target.value === "true")}
-      >
-        <option value="false">No</option>
-        <option value="true">Yes</option>
-      </select>
+        onChange={(next) => onChange(next === "true")}
+      />
     );
   if (field.is_lookup_field || multi) {
     const choices = field.is_lookup_field
@@ -69,107 +64,41 @@ export function FieldInput({
         .filter((id) => !choices.some((option) => option.id === id))
         .map((id) => ({ id, label: `Current selection (${id})` })),
     ];
-    if (field.link_name === "Staff")
+    if (inlineLookup && !multi)
       return (
-        <SubformLookupDropdown
+        <FormChoiceDropdown
           label={label}
           options={all}
-          selected={selected}
-          multiple={multi}
+          value={selected[0] ?? ""}
+          clearLabel={field.mandatory ? undefined : "clear selection"}
           disabled={disabled}
+          loading={loading}
           onChange={onChange}
         />
       );
-    const noteToDo = meetingNote && field.link_name === "To_Do";
-    const renderChoice = (option: { id: string; label: string }) => (
-      <label className="subform-choice" key={option.id}>
-        <input
-          type={multi ? "checkbox" : "radio"}
-          aria-label={`${label}: ${option.label}`}
-          disabled={disabled}
-          checked={selected.includes(option.id)}
-          onChange={() =>
-            onChange(
-              multi
-                ? selected.includes(option.id)
-                  ? selected.filter((id) => id !== option.id)
-                  : [...selected, option.id]
-                : option.id,
-            )
-          }
-        />
-        {option.label}
-      </label>
-    );
     return (
-      <div className={`subform-lookup ${noteToDo ? "note-todo-lookup" : ""}`}>
-        {noteToDo && selected.length > 0 && (
-          <div className="note-selected-todos">
-            {all
-              .filter((option) => selected.includes(option.id))
-              .map(renderChoice)}
-          </div>
-        )}
-        {noteToDo && (
-          <span className="note-todo-search-label">Find a To-Do</span>
-        )}
-        <input
-          aria-label={`Find ${label}`}
-          placeholder={noteToDo ? "Search existing To-Dos…" : "Find an option…"}
-          value={search}
-          disabled={disabled}
-          onChange={(event) => setSearch(event.target.value)}
-        />
-        {(!noteToDo || search.trim()) && (
-          <div className="search-selection-options">
-            {all
-              .filter(
-                (option) =>
-                  (!noteToDo || !selected.includes(option.id)) &&
-                  option.label.toLowerCase().includes(search.toLowerCase()),
-              )
-              .map(renderChoice)}
-            {!all.length && <small>No available options</small>}
-          </div>
-        )}
-
-        {onAddNew && (
-          <IconButton
-            label={`New ${label}`}
-            icon="plus"
-            disabled={disabled}
-            onClick={onAddNew}
-          />
-        )}
-        {field.link_name !== "To_Do" &&
-          !field.mandatory &&
-          selected.length > 0 && (
-            <button
-              type="button"
-              disabled={disabled}
-              onClick={() => onChange(multi ? [] : "")}
-            >
-              Clear
-            </button>
-          )}
-      </div>
+      <SubformLookupDropdown
+        label={label}
+        options={all}
+        selected={selected}
+        multiple={multi}
+        disabled={disabled}
+        loading={loading}
+        onChange={onChange}
+      />
     );
   }
   if (field.choices?.length || field.type === 12 || field.type === 13)
     return (
-      <select
-        aria-label={label}
+      <FormChoiceDropdown
+        label={label}
+        options={(field.choices ?? []).map(({ value }) => ({ id: value, label: value }))}
+        clearLabel="clear selection"
         disabled={disabled}
+        loading={loading}
         value={String(value ?? "")}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Select a value</option>
-        {(field.choices ?? []).map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.value}
-          </option>
-        ))}
-      </select>
+        onChange={onChange}
+      />
     );
   if (field.type === 2)
     return (

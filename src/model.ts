@@ -286,6 +286,7 @@ export function encodePatch(
         "ABN",
         "Postcode",
         "Distributors",
+        "Service_Ticket_Default",
         "Main_Product_Used",
         "Follow_Up_Frequency",
         "Installs_Per_Month",
@@ -302,7 +303,9 @@ export function encodePatch(
               "")
           : (v ?? ""),
       );
-    if (["Distributors", "Main_Product_Used"].includes(name))
+    if (
+      ["Distributors", "Service_Ticket_Default", "Main_Product_Used"].includes(name)
+    )
       data[name] = Array.isArray(value) ? value.map(id) : id(value);
     else {
       const text = String(value ?? "").trim();

@@ -1,8 +1,9 @@
 import { lookupSelection } from "./lookup-selection";
 import { customerTypeColors } from "./customer-type-colors";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FloatingDropdown } from "./FloatingDropdown";
+import { FloatingDropdown, revealDropdownOption } from "./FloatingDropdown";
+import { DropdownIndicator, DropdownOptionMark } from "./DropdownIndicator";
 import {
   ClientCreateUnknownError,
   createClientChoice,
@@ -17,17 +18,21 @@ type ChoicePath = "Customer_Type" | "Main_Product_Used";
 
 /** Chip multiselect for customer types; single brand selection with the same Add New flow. */
 export function ClientChoiceDropdown({
+  inputId,
   field,
   path,
   value,
   change,
   demo,
+  opensOnFocus = true,
 }: {
+  inputId?: string;
   field: FormField;
   path: string;
   value: unknown;
   change: (v: unknown) => void;
   demo: boolean;
+  opensOnFocus?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -44,6 +49,7 @@ export function ClientChoiceDropdown({
   const canAdd = path === "Customer_Type" || path === "Main_Product_Used";
   const selection = useRef(0);
   const [selecting, setSelecting] = useState(false);
+  const showMenu = open && !loading && !selecting;
   useEffect(
     () => () => {
       selection.current++;
@@ -92,12 +98,9 @@ export function ClientChoiceDropdown({
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
   }, []);
-  useEffect(() => {
-    if (open)
-      document
-        .getElementById(`${id}-${active}`)
-        ?.scrollIntoView({ block: "nearest" });
-  }, [active, id, open]);
+  useLayoutEffect(() => {
+    if (showMenu) revealDropdownOption(`${id}-${active}`);
+  }, [active, id, showMenu]);
   async function choose(option: Option) {
     const attempt = ++selection.current;
     setSelecting(true);
@@ -134,10 +137,12 @@ export function ClientChoiceDropdown({
       }}
     >
       <div
-        className="client-choice-control"
+        className="dropdown-input"
         onClick={() => {
-          input.current?.focus();
-          setOpen(true);
+          if (selecting) return;
+          input.current?.focus({ preventScroll: true });
+          setOpen(opensOnFocus || !open);
+          if (!opensOnFocus && open) setQuery("");
         }}
       >
         {!singleCountry &&
@@ -169,19 +174,23 @@ export function ClientChoiceDropdown({
             </span>
           ))}
         <input
+          id={inputId}
           ref={input}
           disabled={selecting}
           role="combobox"
           aria-label={field.label}
-          aria-expanded={open}
-          aria-controls={id}
+          aria-busy={loading || selecting || undefined}
+          aria-expanded={showMenu}
+          aria-controls={showMenu ? id : undefined}
           aria-autocomplete="list"
           aria-activedescendant={
-            open && available[active] ? `${id}-${active}` : undefined
+            showMenu && available[active] ? `${id}-${active}` : undefined
           }
-          placeholder={singleCountry || !selected.length ? "Select…" : ""}
-          value={singleCountry && !open ? (selected[0]?.label ?? "") : query}
-          onFocus={() => setOpen(true)}
+          placeholder={loading || selecting
+            ? "loading..."
+            : !singleCountry && selected.length ? undefined : "Find an option…"}
+          value={selecting ? "" : singleCountry && !open ? (selected[0]?.label ?? "") : query}
+          onFocus={opensOnFocus ? () => setOpen(true) : undefined}
           onChange={(e) => {
             selection.current++;
             setActive(0);
@@ -189,7 +198,8 @@ export function ClientChoiceDropdown({
             setOpen(true);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Escape") {
+            if (e.key === "Escape" && open) {
+              e.preventDefault();
               e.stopPropagation();
               setOpen(false);
             }
@@ -214,11 +224,10 @@ export function ClientChoiceDropdown({
             }
           }}
         />
-        <span className="client-choice-chevron" aria-hidden="true">
-          ⌄
-        </span>
+        <DropdownIndicator loading={loading || selecting} expanded={showMenu} />
       </div>
-      {open && (
+      {error && !showMenu && <p role="alert" className="error">{error}</p>}
+      {showMenu && (
         <FloatingDropdown className="client-choice-menu">
           <div
             role="listbox"
@@ -235,16 +244,15 @@ export function ClientChoiceDropdown({
                 key={option.id}
                 className={active === i ? "active" : ""}
                 onMouseDown={(e) => e.preventDefault()}
-                disabled={selecting || loading}
                 onClick={() => void choose(option)}
               >
+                {multiple && <DropdownOptionMark />}
                 {option.label}
               </button>
             ))}
           </div>
-          {loading && <p role="status">Loading…</p>}
           {error && <p role="alert">{error}</p>}
-          {!loading && !error && !available.length && (
+          {!error && !available.length && (
             <p>No matching options.</p>
           )}
           {canAdd && (

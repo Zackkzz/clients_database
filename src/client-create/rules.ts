@@ -1,3 +1,5 @@
+import type { ClientFormContext } from "../client-form-context";
+import { clientChannelSalesVisible } from "../client-load-rules";
 import {
   isVisibleSubformField,
   isWritableSubformField,
@@ -8,7 +10,7 @@ import { asObject } from "./values";
 export function applyCreateRules(
   form: RelatedForm,
   fields: FormField[],
-  team?: { id: string; label: string },
+  context?: ClientFormContext | null,
 ): FormDefinition {
   const hidden = new Set([
     "ID",
@@ -68,19 +70,19 @@ export function applyCreateRules(
     ].forEach((name) => hidden.add(name));
     if (fields.some((field) => field.name === "Is_Subform"))
       initial.Is_Subform = true;
-    if (team && fields.some((field) => field.name === "Team"))
+    if (context && fields.some((field) => field.name === "Team"))
       initial.Team = [14, 15].includes(
         fields.find((field) => field.name === "Team")!.type,
       )
-        ? [team.id]
-        : team.id;
-    if (team?.label.includes("Sales"))
+        ? [context.teamId]
+        : context.teamId;
+    if (context?.teamCategory === "sales")
       ["Service_Ticket_Default", "Accounts"].forEach((name) =>
         hidden.add(name),
       );
-    else if (team)
+    else if (context)
       ["Leads", "Follow_Up_Frequency"].forEach((name) => hidden.add(name));
-    if (team?.id !== "3932750000196993014")
+    if (!clientChannelSalesVisible(context))
       [
         "Channel_Sales_Section",
         "Main_Product_Used",

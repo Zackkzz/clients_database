@@ -1,10 +1,14 @@
 import { assertSuccess, creatorRequest, DataError, loadSdk } from "../api";
 import { getCreatorFormFields } from "../form-metadata";
-import { fetchClientFormContext } from "../client-form-context";
+import {
+  fetchClientFormContext,
+  type ClientFormContext,
+} from "../client-form-context";
 import { clientStaffContactPayload } from "../client-load-rules";
-import { fetchCountryStates, fetchFollowUpFrequency } from "../form-rules";
+import { countryStateChoices, fetchFollowUpFrequency } from "../form-rules";
 import { customerFields } from "../client-fields";
 import { subforms } from "../subform-schema";
+import { classifyTeam, creatorTeams } from "../team-reference";
 import { decodeClient } from "../model";
 import { applyCreateRules, prepareRelatedData } from "./rules";
 import { parseFormFields } from "./metadata";
@@ -31,10 +35,11 @@ export function hasLookup(path: string) {
 /** Metadata and all data operations use the same signed-in portal SDK as the grid. */
 export async function loadCreateDefinition(
   demo: boolean,
+  getFormContext: () => Promise<ClientFormContext | null> = fetchClientFormContext,
 ): Promise<FormDefinition> {
   const context = demo
-    ? { teamId: "3932750000196993014", sales: true }
-    : await fetchClientFormContext();
+    ? classifyTeam(creatorTeams.channelSales.id, creatorTeams.channelSales.name)
+    : await getFormContext();
   const raw = demo
     ? customerFields.map((field) => {
         const child = subforms.find((s) => s.key === field.link_name);
@@ -42,10 +47,7 @@ export async function loadCreateDefinition(
       })
     : await getCreatorFormFields("Client");
   const fields = parseFormFields({ code: 3000, fields: raw });
-  const team = context
-    ? { id: context.teamId, label: context.sales ? "Sales" : "Service" }
-    : undefined;
-  let definition = applyCreateRules("Client", fields, team);
+  let definition = applyCreateRules("Client", fields, context);
   const children: Record<string, string> = {
     Meeting_Note: "Meeting_Note",
     Staff: "Client_Staff",
@@ -71,7 +73,7 @@ export async function loadCreateDefinition(
       return field;
     }),
   );
-  definition = applyCreateRules("Client", expanded, team);
+  definition = applyCreateRules("Client", expanded, context);
   definition.initial.Is_Subform = true;
   definition.fields = definition.fields.map((f) =>
     ["Business_Name", "Country"].includes(f.name)
@@ -127,7 +129,7 @@ export async function selectCreateOption(
   demo: boolean,
 ) {
   return path.endsWith("Country") && !demo
-    ? { ...option, states: await fetchCountryStates(option.id) }
+    ? { ...option, states: await countryStateChoices.load(option.id) }
     : option;
 }
 /** A single Client create carries new nested rows, leaving validation/success workflows enabled. */

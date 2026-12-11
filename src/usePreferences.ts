@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { isCreatorAccessDenied } from "./api";
 import type { PreferenceStore } from "./cache";
 import type { Preferences } from "./preferences";
 
@@ -31,9 +32,11 @@ export function usePreferences(
       })
       .catch((reason) => {
         if (disposed) return;
-        setError(
-          `Could not restore your view. ${reason instanceof Error ? reason.message : "Check cache permissions."} Retry restoring before saving preferences.`,
-        );
+        if (isCreatorAccessDenied(reason)) setRestored(false);
+        else
+          setError(
+            `Could not restore your view. ${reason instanceof Error ? reason.message : "Check cache permissions."} Retry restoring before saving preferences.`,
+          );
         setLoaded(true);
       });
     return () => {
@@ -50,9 +53,11 @@ export function usePreferences(
           setSaved(serialized);
         })
         .catch((reason) => {
-          setError(
-            `View not saved. ${reason instanceof Error ? reason.message : "Check cache permissions."}`,
-          );
+          if (isCreatorAccessDenied(reason)) setRestored(false);
+          else
+            setError(
+              `View not saved. ${reason instanceof Error ? reason.message : "Check cache permissions."}`,
+            );
         })
         .finally(() => setSaving(false));
     }, 400);

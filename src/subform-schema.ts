@@ -4,6 +4,7 @@ export interface SubformField {
   display_name: string;
   type: number;
   mandatory?: boolean;
+  readOnly?: boolean;
   max_char?: number;
   decimal_length?: number;
   is_lookup_field?: boolean;

@@ -6,14 +6,22 @@ import { ToDoCreateWindow } from "./ToDoCreateWindow";
 import { MeetingNoteWindow } from "./MeetingNoteWindow";
 import { useCountryStates } from "./useCountryStates";
 import { stateSelectionError } from "./form-rules";
-import { ParentWorkflowError, SubformSaveUnknownError } from "./subform-api";
+import { isCreatorAccessDenied } from "./api";
+import {
+  createBomSession,
+  ParentWorkflowError,
+  SubformSaveUnknownError,
+} from "./subform-api";
 import type { ClientFormContext } from "./client-form-context";
 import {
   isVisibleClientSubform,
   isVisibleSubformField,
 } from "./subform-workflows";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
+import { BomTable, bomRowLabel } from "./BomTable";
 import { subforms, type SubformField } from "./subform-schema";
 import { displayValue, type Client } from "./model";
 import {
@@ -24,97 +32,221 @@ import {
   subformRowLabel,
   validateSubformValues,
   type SubformRow,
+  type SubformEditorData,
   type SubformSnapshot,
   type SubformStore,
   type SubformValue,
 } from "./subforms";
 
-/** Each row has an isolated draft; Save is the only write boundary. Failed file uploads resume without recreating rows. */
+type SubformRecordProps = {
+  client: Client;
+  store: SubformStore;
+  refreshVersion: number;
+  loadCountryStates: (id: string) => Promise<string[]>;
+  onChanged: () => void | Promise<void>;
+};
+
 export function SubformEditor({
+  formContext,
+  contextError = "",
+  onEditingChange,
+  ...recordProps
+}: SubformRecordProps & {
+  onEditingChange?: (editing: boolean) => void;
+  formContext?: ClientFormContext | null;
+  contextError?: string;
+}) {
+  const [editingSection, setEditingSection] = useState<string>();
+  const [showBom, setShowBom] = useState(true);
+  const [bomSection, setBomSection] = useState<"BOM" | "BOM_Stack_View">("BOM");
+  const [bomAccess, setBomAccess] = useState<boolean>();
+  const [bomDetailAllowed, setBomDetailAllowed] = useState(true);
+  const [bomActions, setBomActions] = useState<HTMLDivElement | null>(null);
+  const bomBodyId = useId();
+  const { client, store, refreshVersion } = recordProps;
+  const bomSession = useMemo(
+    () => createBomSession(store, client.id),
+    [store, client.id, refreshVersion],
+  );
+  const updateBom = useCallback((visible: boolean, detailAllowed?: boolean) => {
+    setBomAccess(visible);
+    if (detailAllowed === undefined) return;
+    setBomDetailAllowed(detailAllowed);
+    if (!detailAllowed) setBomSection("BOM_Stack_View");
+  }, []);
+  const updateEditing = useCallback((section: string, editing: boolean) => {
+    setEditingSection((current) => {
+      if (editing) return section;
+      return current === section ? undefined : current;
+    });
+  }, []);
+  useEffect(() => {
+    onEditingChange?.(editingSection !== undefined);
+  }, [editingSection, onEditingChange]);
+
+  const visibleSubforms = subforms.filter(({ key }) =>
+    isVisibleClientSubform(key, formContext),
+  );
+
+  return (
+    <>
+      <section className="client-subforms" aria-label="Client subforms">
+        {formContext === undefined && !contextError && (
+          <p role="status">Checking team-dependent sections…</p>
+        )}
+        {visibleSubforms.map(({ key }) => (
+          <SubformSection
+            {...recordProps}
+            key={key}
+            section={key}
+            editingBlocked={
+              editingSection !== undefined && editingSection !== key
+            }
+            onEditingChange={updateEditing}
+          />
+        ))}
+      </section>
+      <section
+        className="client-bom"
+        aria-label="Bill of materials"
+        hidden={bomAccess !== true}
+      >
+        <div className="bom-toolbar">
+          <button
+            className="bom-disclosure"
+            type="button"
+            aria-expanded={showBom}
+            aria-controls={bomBodyId}
+            disabled={editingSection !== undefined}
+            onClick={() => setShowBom((open) => !open)}
+          >
+            <Icon name="chevron-down" />
+            <span className="subform-panel-title">
+              {showBom ? "BOM" : "Show BOM"}
+            </span>
+          </button>
+          {showBom && (
+            <fieldset
+              className="bom-view-options"
+              aria-label="BOM view"
+              disabled={editingSection !== undefined}
+            >
+              <label>
+                <input
+                  type="radio"
+                  name={bomBodyId}
+                  checked={bomSection === "BOM"}
+                  disabled={!bomDetailAllowed}
+                  aria-label="Detail View"
+                  onChange={() => setBomSection("BOM")}
+                />
+                <span>Detail</span>
+              </label>
+              <label>
+                <input
+                  type="radio"
+                  name={bomBodyId}
+                  checked={bomSection === "BOM_Stack_View"}
+                  aria-label="Stack View"
+                  onChange={() => setBomSection("BOM_Stack_View")}
+                />
+                <span>Stack</span>
+              </label>
+            </fieldset>
+          )}
+          {/* The BOM editor supplies its Add action to the stable toolbar. */}
+          {showBom && bomSection === "BOM" && <div ref={setBomActions} />}
+        </div>
+        <div id={bomBodyId} hidden={!showBom}>
+          {!bomDetailAllowed && (
+            <p className="bom-view-note">
+              Detail View is available for clients with fewer than 300 BOM
+              records.
+            </p>
+          )}
+          <SubformSection
+            {...recordProps}
+            key={bomSection}
+            section={bomSection}
+            editingBlocked={
+              editingSection !== undefined && editingSection !== bomSection
+            }
+            onEditingChange={updateEditing}
+            onBomLoaded={updateBom}
+            bomSession={bomSession}
+            bomActions={bomActions}
+          />
+        </div>
+      </section>
+    </>
+  );
+}
+
+/** Each section keeps its own rows and draft. File uploads resume without recreating a saved row. */
+function SubformSection({
   client,
   store,
-  onClose,
+  refreshVersion,
   onChanged,
   loadCountryStates,
-  loadFormContext,
-  inlineMeetingNote = false,
+  section,
+  editingBlocked,
   onEditingChange,
-}: {
-  inlineMeetingNote?: boolean;
-  onEditingChange?: (editing: boolean) => void;
-  client: Client;
-  loadFormContext: () => Promise<ClientFormContext | null>;
-  store: SubformStore;
-  loadCountryStates: (id: string) => Promise<string[]>;
-  onClose: () => void;
-  onChanged: () => void | Promise<void>;
+  onBomLoaded,
+  bomSession,
+  bomActions,
+}: SubformRecordProps & {
+  section: string;
+  editingBlocked: boolean;
+  onEditingChange: (section: string, editing: boolean) => void;
+  onBomLoaded?: (visible: boolean, detailAllowed?: boolean) => void;
+  bomSession?: ReturnType<typeof createBomSession>;
+  bomActions?: HTMLDivElement | null;
 }) {
   const { confirm, confirmation } = useConfirmation();
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [section, setSection] = useState(
-    inlineMeetingNote ? "Meeting_Note" : "Staff",
-  );
+  const [expanded, setExpanded] = useState(true);
+  const rowOpener = useRef<HTMLButtonElement>(null);
   const [discardPrompt, setDiscardPrompt] = useState(false);
   const discardDecision = useRef<((discard: boolean) => void) | null>(null);
   useEffect(() => () => discardDecision.current?.(false), []);
   const [creatingToDo, setCreatingToDo] = useState(false);
-  const [showBom, setShowBom] = useState(false);
-  const [bomDetailAllowed, setBomDetailAllowed] = useState(false);
-  const [snapshot, setSnapshot] = useState<SubformSnapshot>({
-    rows: [],
-    options: {},
-  });
+  const [snapshot, setSnapshot] = useState<SubformSnapshot>({ rows: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [visibility, setVisibility] = useState<
+    "pending" | "visible" | "restricted"
+  >("pending");
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<Record<string, SubformValue> | null>(null);
+  const [editorData, setEditorData] = useState<SubformEditorData>();
+  const [editorError, setEditorError] = useState("");
+  const [editorRetry, setEditorRetry] = useState(0);
   const [original, setOriginal] = useState<SubformRow>();
+  const [selectedBomId, setSelectedBomId] = useState<string>();
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [files, setFiles] = useState<Record<string, File>>({});
   const [savedRow, setSavedRow] = useState<SubformRow>();
   const [attempt, setAttempt] = useState<{ id: string; fingerprint: string }>();
   const [reload, setReload] = useState(0);
   const [notice, setNotice] = useState("");
-  const [formContext, setFormContext] = useState<ClientFormContext | null>();
-  const [contextError, setContextError] = useState("");
-  const [contextLoading, setContextLoading] = useState(true);
+  const draftOpen = draft !== null;
+  const editing = busy || draftOpen;
   useEffect(() => {
-    onEditingChange?.(busy || !!draft);
-  }, [busy, draft, onEditingChange]);
-  const visibleSubforms = subforms.filter(
-    (form) =>
-      isVisibleClientSubform(form.key, formContext) ||
-      (showBom &&
-        (form.key === "BOM_Stack_View" ||
-          (form.key === "BOM" && bomDetailAllowed))),
-  );
-  useEffect(() => {
-    let canceled = false;
-    setContextLoading(true);
-    setContextError("");
-    loadFormContext()
-      .then((value) => {
-        if (!canceled) setFormContext(value);
-      })
-      .catch((reason) => {
-        if (!canceled)
-          setContextError(
-            reason instanceof Error
-              ? reason.message
-              : "Cannot resolve Client form visibility.",
-          );
-      })
-      .finally(() => {
-        if (!canceled) setContextLoading(false);
-      });
+    onEditingChange(section, editing);
     return () => {
-      canceled = true;
+      if (editing) onEditingChange(section, false);
     };
-  }, [loadFormContext, inlineMeetingNote]);
-  const definition =
+  }, [section, editing, onEditingChange]);
+  const meetingNote = section === "Meeting_Note";
+  const bomDetail = section === "BOM";
+  const bomSection = bomDetail || section === "BOM_Stack_View";
+  const useRowWindow = meetingNote || bomDetail || !original;
+  const rowCount = snapshot.rows.length;
+  const displayDefinition =
     snapshot.definition?.key === section
       ? snapshot.definition
       : subformDefinition(section);
+  const definition = editorData?.definition ?? displayDefinition;
   const hasCountryState =
     definition.fields.some((field) => field.link_name === "Country") &&
     definition.fields.some((field) => field.link_name === "State");
@@ -134,34 +266,34 @@ export function SubformEditor({
       : field,
   );
   useEffect(() => {
-    if (!inlineMeetingNote) dialog.current?.showModal();
-  }, []);
-  useEffect(() => {
     let canceled = false;
-    // Resolve edit-load visibility before requesting hidden Meeting Note records.
-    if (
-      inlineMeetingNote &&
-      (contextLoading || !isVisibleClientSubform("Meeting_Note", formContext))
-    )
-      return;
     setLoading(true);
     setError("");
-    store
-      .list(client.id, section)
+    const request = bomSession
+      ? bomSession.load(section)
+      : store.list(client.id, section);
+    request
       .then((value) => {
         if (!canceled) {
           setSnapshot(value);
-          if (value.bomDetailAllowed !== undefined)
-            setBomDetailAllowed(value.bomDetailAllowed);
+          setVisibility("visible");
+          store.prefetchEditor(client.id, section, value);
         }
       })
       .catch((reason) => {
-        if (!canceled)
+        if (canceled) return;
+        if (isCreatorAccessDenied(reason)) {
+          setVisibility("restricted");
+        } else {
+          setVisibility((current) =>
+            current === "restricted" ? current : "visible",
+          );
           setError(
             reason instanceof Error
               ? reason.message
               : "Could not load subform rows.",
           );
+        }
       })
       .finally(() => {
         if (!canceled) setLoading(false);
@@ -169,16 +301,43 @@ export function SubformEditor({
     return () => {
       canceled = true;
     };
-  }, [
-    client.id,
-    section,
-    store,
-    reload,
-    inlineMeetingNote,
-    contextLoading,
-    contextError,
-    formContext,
-  ]);
+  }, [client.id, section, store, reload, refreshVersion, bomSession]);
+  useEffect(() => {
+    if (!draftOpen) return;
+    let canceled = false;
+    store.loadEditor(client.id, section, snapshot).then(
+      (data) => {
+        if (!canceled) setEditorData(data);
+      },
+      (reason) => {
+        if (!canceled) {
+          setEditorError(
+            reason instanceof Error ? reason.message : "Could not load dropdown choices.",
+          );
+        }
+      },
+    );
+    return () => {
+      canceled = true;
+    };
+  }, [client.id, section, store, snapshot, draftOpen, editorRetry]);
+  useEffect(() => {
+    if (visibility !== "pending") {
+      const available = visibility === "visible";
+      onBomLoaded?.(
+        available,
+        available ? snapshot.bomDetailAllowed : undefined,
+      );
+    }
+  }, [visibility, snapshot.bomDetailAllowed, onBomLoaded]);
+
+  // Keep checking access on drawer refresh even when the section is hidden.
+  if (
+    visibility !== "visible" ||
+    (section === "BOM" && snapshot.bomDetailAllowed === false)
+  )
+    return null;
+
   const changed =
     !!draft &&
     (JSON.stringify(draft) !==
@@ -202,17 +361,16 @@ export function SubformEditor({
   }
   function reset() {
     setDraft(null);
+    setEditorData(undefined);
+    setEditorError("");
     setOriginal(undefined);
     setErrors({});
     setFiles({});
     setSavedRow(undefined);
     setAttempt(undefined);
   }
-  async function close() {
-    if (!busy && (await abandon())) onClose();
-  }
   async function save() {
-    if (!draft) return;
+    if (!draft || !editorData) return;
     const validation = validateSubformValues(section, draft, draftFields);
     if (hasCountryState) {
       const stateError =
@@ -240,6 +398,7 @@ export function SubformEditor({
       const requestId =
         attempt?.fingerprint === fingerprint ? attempt.id : crypto.randomUUID();
       setAttempt({ id: requestId, fingerprint });
+      bomSession?.invalidate();
       const saved =
         savedRow ??
         (await store.save(client.id, section, draft, original, requestId));
@@ -303,69 +462,160 @@ export function SubformEditor({
       setBusy(false);
     }
   }
-  const editorFields = editableSubformFields(section, draftFields).filter(
+  const bomFields = bomSection
+    ? draftFields.filter(
+        (field) =>
+          isVisibleSubformField(section, field.link_name) &&
+          field.link_name !== "Client" &&
+          !(
+            field.link_name === "Warranty_Type_Legacy" &&
+            draftFields.some(({ link_name }) => link_name === "Warranty_Type")
+          ),
+      )
+    : [];
+  const editorFields = editableSubformFields(
+    section,
+    bomSection ? bomFields : draftFields,
+  ).filter(
     (field) =>
       field.link_name !== "State" ||
       !hasCountryState ||
-      (!!selectedCountry && countryStates.choices.length > 0),
+      (!!selectedCountry && (countryStates.loading || countryStates.choices.length > 0)),
   );
-  const originalRenderEditorField = (field: SubformField) => (
-    <div className="subform-field" key={field.link_name}>
-      <span>
-        {subformLabel(field)}
-        {field.mandatory ? " *" : ""}
-      </span>
-      <FieldInput
-        meetingNote={inlineMeetingNote}
-        onAddNew={
-          section === "Meeting_Note" &&
-          field.link_name === "To_Do" &&
-          store.todoCreator
-            ? () => setCreatingToDo(true)
-            : undefined
-        }
-        field={field}
-        value={draft?.[field.link_name]}
-        options={snapshot.options[field.link_name] ?? []}
-        disabled={busy || !!savedRow || !!attempt}
-        onChange={(value) => {
-          setDraft((old) => ({
-            ...old,
-            [field.link_name]: value,
-            ...(field.link_name === "Country" && hasCountryState
-              ? { State: "" }
-              : {}),
-          }));
-          setErrors((old) => ({
-            ...old,
-            [field.link_name]: "",
-          }));
-        }}
-        onFile={(file) =>
-          setFiles((old) => {
-            const next = { ...old };
-            if (file) next[field.link_name] = file;
-            else delete next[field.link_name];
-            return next;
-          })
-        }
-      />
-      {errors[field.link_name] && (
-        <small className="error" role="alert">
-          {errors[field.link_name]}
-        </small>
-      )}
-    </div>
-  );
+  const selectedBomRow = snapshot.rows.find(({ id }) => id === selectedBomId);
+  const canSelectBom = bomDetail && !snapshot.readOnlyReason && rowCount > 0;
+  const originalRenderEditorField = (field: SubformField) => {
+    const waitingForRole = !editorData && section === "Staff" && field.link_name === "Role";
+    const waitingForChoices = !editorData && (field.is_lookup_field || waitingForRole);
+    const waitingForState = field.link_name === "State" && countryStates.loading;
+    const value = draft?.[field.link_name];
+    const inputField = waitingForRole && typeof value === "string" && value &&
+      !field.choices?.some((choice) => choice.value === value)
+      ? { ...field, choices: [...(field.choices ?? []), { key: value, value }] }
+      : field;
+    const choices = editorData?.options[field.link_name] ?? [];
+    const savedId = original?.values[field.link_name];
+    const savedLabel = original?.labels?.[field.link_name];
+    const options =
+      field.is_lookup_field &&
+      typeof savedId === "string" &&
+      savedLabel &&
+      !choices.some(({ id }) => id === savedId)
+        ? [...choices, { id: savedId, label: savedLabel }]
+        : choices;
+    return (
+      <div className="subform-field" key={field.link_name}>
+        <span>
+          {subformLabel(field)}
+          {field.mandatory ? " *" : ""}
+        </span>
+        <FieldInput
+          field={inputField}
+          value={value}
+          options={options}
+          inlineLookup={bomDetail && field.link_name === "Original_Product_Model"}
+          disabled={busy || !!savedRow || !!attempt || waitingForChoices || waitingForState}
+          loading={(waitingForChoices && !editorError) || waitingForState}
+          onChange={(value) => {
+            setDraft((old) => ({
+              ...old,
+              [field.link_name]: value,
+              ...(field.link_name === "Country" && hasCountryState
+                ? { State: "" }
+                : {}),
+            }));
+            setErrors((old) => ({
+              ...old,
+              [field.link_name]: "",
+            }));
+          }}
+          onFile={(file) =>
+            setFiles((old) => {
+              const next = { ...old };
+              if (file) next[field.link_name] = file;
+              else delete next[field.link_name];
+              return next;
+            })
+          }
+        />
+        {errors[field.link_name] && (
+          <small className="error" role="alert">
+            {errors[field.link_name]}
+          </small>
+        )}
+      </div>
+    );
+  };
+  function renderRecordActions(row: SubformRow) {
+    const label = bomDetail
+      ? bomRowLabel(row, bomFields)
+      : subformRowLabel(section, row, definition.fields);
+    const disabled =
+      loading || editing || editingBlocked || !!snapshot.readOnlyReason;
+    return (
+      <>
+        <IconButton
+          label={`Edit ${definition.label} row ${label}`}
+          icon="edit"
+          visibleText={bomDetail ? "Edit" : undefined}
+          disabled={disabled}
+          onClick={(event) => {
+            rowOpener.current = event.currentTarget;
+            reset();
+            setOriginal(row);
+            setDraft(structuredClone(row.values));
+            setError("");
+            setNotice("");
+          }}
+        />
+        <IconButton
+          label={`Delete ${definition.label} row ${label}`}
+          icon="trash"
+          visibleText={bomDetail ? "Delete" : undefined}
+          className="danger"
+          disabled={disabled}
+          onClick={async () => {
+            if (
+              !(await confirm({
+                title: `Delete ${definition.label.toLowerCase()} record?`,
+                description: `Delete this ${definition.label.toLowerCase()} record from ${client.name}? It cannot be restored from this widget.`,
+                confirmLabel: "Delete",
+                cancelLabel: "Cancel",
+              }))
+            )
+              return;
+            setBusy(true);
+            setError("");
+            try {
+              bomSession?.invalidate();
+              await store.remove(client.id, section, row);
+              if (bomDetail) setSelectedBomId(undefined);
+              await onChanged();
+              setNotice("Row deleted");
+              setReload((value) => value + 1);
+            } catch (reason) {
+              if (reason instanceof ParentWorkflowError) await onChanged();
+              setError(
+                reason instanceof Error ? reason.message : "Delete failed.",
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      </>
+    );
+  }
   const renderEditorField = (field: SubformField) => {
-    if (!inlineMeetingNote || field.link_name !== "To_Do")
+    if (!meetingNote || field.link_name !== "To_Do")
       return originalRenderEditorField(field);
     return (
       <div key={field.link_name}>
         <MeetingToDoField
           value={draft?.To_Do}
-          options={snapshot.options.To_Do ?? []}
-          disabled={busy || !!savedRow || !!attempt}
+          options={editorData?.options.To_Do ?? []}
+          loading={!editorData && !editorError}
+          disabled={busy || !!savedRow || !!attempt || !editorData}
           onAddNew={store.todoCreator ? () => setCreatingToDo(true) : undefined}
           onChange={(value) => {
             setDraft((old) => ({ ...old, To_Do: value }));
@@ -412,15 +662,12 @@ export function SubformEditor({
         void save();
       }}
     >
-      {!inlineMeetingNote && (
-        <h4>{original ? `Edit ${definition.label}` : "New row"}</h4>
-      )}
+      {!useRowWindow && <h4>Edit {definition.label}</h4>}
       {error && (
         <p role="alert" className="error">
           {error}
         </p>
       )}
-      {countryStates.loading && <p role="status">Loading states…</p>}
       {countryStates.error && (
         <p role="alert" className="error">
           {countryStates.error}
@@ -431,7 +678,21 @@ export function SubformEditor({
           {errors.State}
         </p>
       )}
-      {inlineMeetingNote ? (
+      {editorError ? (
+        <div>
+          <p className="error" role="alert">{editorError}</p>
+          <button
+            type="button"
+            onClick={() => {
+              setEditorError("");
+              setEditorRetry((retry) => retry + 1);
+            }}
+          >
+            Retry loading choices
+          </button>
+        </div>
+      ) : null}
+      {meetingNote ? (
         <div className="note-editor-sections">
           {noteGroups.map((group, index) => {
             const fields = group.fields.flatMap((key) =>
@@ -468,22 +729,19 @@ export function SubformEditor({
           {editorFields.map(renderEditorField)}
         </div>
       )}
+      {editorData?.warnings?.map((warning) => (
+        <p className="muted" key={warning}>
+          {warning}
+        </p>
+      ))}
 
       <footer>
         <IconButton
-          label={
-            inlineMeetingNote ? "Cancel note changes" : "Cancel row changes"
-          }
-          visibleText={inlineMeetingNote ? "Cancel" : undefined}
+          label={meetingNote ? "Cancel note changes" : "Cancel row changes"}
+          visibleText={useRowWindow ? "Cancel" : undefined}
           icon="close"
           disabled={busy}
-          onClick={async () => {
-            if (await abandon()) {
-              reset();
-              setError("");
-              setReload((value) => value + 1);
-            }
-          }}
+          onClick={cancelRow}
         />
         <IconButton
           label={
@@ -491,13 +749,13 @@ export function SubformEditor({
               ? "Saving…"
               : savedRow
                 ? "Retry file upload"
-                : inlineMeetingNote
+                : meetingNote
                   ? "Save note"
                   : "Save row"
           }
           icon="check"
           visibleText={
-            inlineMeetingNote
+            useRowWindow
               ? busy
                 ? "Saving…"
                 : savedRow
@@ -507,16 +765,17 @@ export function SubformEditor({
           }
           className={original || savedRow ? "primary" : "primary orange-action"}
           type="submit"
-          disabled={busy}
+          disabled={busy || !editorData}
         />
       </footer>
     </form>
   ) : null;
-  async function cancelMeetingRow() {
+  async function cancelRow() {
     if (!busy && (await abandon())) {
+      const needsReload = !!(error || savedRow || attempt);
       reset();
       setError("");
-      setReload((value) => value + 1);
+      if (needsReload) setReload((value) => value + 1);
     }
   }
   const discardDialog = discardPrompt && (
@@ -536,6 +795,28 @@ export function SubformEditor({
       onDiscard={() => resolveDiscard(true)}
     />
   );
+  const addRow = section !== "BOM_Stack_View" && (
+    <IconButton
+      label={`Add ${definition.label}`}
+      icon="plus"
+      className={bomSection ? "bom-add" : "subform-section-action"}
+      disabled={
+        loading ||
+        editing ||
+        editingBlocked ||
+        !!error ||
+        !!snapshot.readOnlyReason ||
+        !definition.fields.length
+      }
+      onClick={(event) => {
+        rowOpener.current = event.currentTarget;
+        reset();
+        setDraft(initialSubformValues(section, definition.fields));
+        setNotice("");
+      }}
+    />
+  );
+  const Panel = bomSection ? "div" : "details";
   const content = (
     <>
       {discardDialog}
@@ -545,7 +826,7 @@ export function SubformEditor({
           creator={store.todoCreator}
           onClose={() => setCreatingToDo(false)}
           onCreated={(option) => {
-            setSnapshot((old) => ({
+            setEditorData((old) => old && ({
               ...old,
               options: {
                 ...old.options,
@@ -571,107 +852,32 @@ export function SubformEditor({
           }}
         />
       )}
-      {!inlineMeetingNote && (
-        <header className="subform-header">
-          <div>
-            <h2 id="subform-title">
-              {client.name} <span>· Related records</span>
-            </h2>
-          </div>
-          <IconButton
-            label="Close subforms"
-            icon="close"
-            disabled={busy}
-            onClick={close}
-          />
-        </header>
-      )}
-      <div className="subform-layout">
-        {!inlineMeetingNote && (
-          <nav aria-label="Client subforms">
-            <label className="check-option">
-              <input
-                type="checkbox"
-                checked={showBom}
-                disabled={busy}
-                onChange={async (event) => {
-                  const checked = event.target.checked;
-                  if (!(await abandon())) return;
-                  reset();
-                  setShowBom(checked);
-                  setSnapshot({ rows: [], options: {} });
-                  setSection(checked ? "BOM_Stack_View" : "Staff");
-                }}
-              />{" "}
-              Show BOM
-            </label>
-            {visibleSubforms.map((form) => (
-              <button
-                key={form.key}
-                type="button"
-                aria-current={section === form.key ? "page" : undefined}
-                disabled={busy}
-                onClick={async () => {
-                  if (form.key === section || !(await abandon())) return;
-                  reset();
-                  setSnapshot({ rows: [], options: {} });
-                  setNotice("");
-                  setSection(form.key);
-                }}
-              >
-                {form.label}
-              </button>
-            ))}
-          </nav>
-        )}
-        <section className="subform-content">
-          {contextLoading && (
-            <p role="status">Checking team-dependent sections…</p>
-          )}
-          {contextError && (
-            <p role="alert" className="error">
-              {contextError} Reopen this dialog after checking staff report
-              access.
-            </p>
-          )}
-          <div className="subform-section-heading">
-            <h3>{definition.label}</h3>
-            <span>
-              {!loading && !error
-                ? `${snapshot.rows.length} ${snapshot.rows.length === 1 ? "note" : "notes"}`
-                : ""}
-            </span>
-            <IconButton
-              label={`Refresh ${definition.label}`}
-              icon="refresh"
-              disabled={busy || !!draft}
-              onClick={() => setReload((value) => value + 1)}
-            />
-            {!inlineMeetingNote && (
-              <IconButton
-                label={
-                  inlineMeetingNote
-                    ? "Add Meeting Note"
-                    : `Add ${definition.label}`
-                }
-                icon="plus"
-                className={`primary orange-action${inlineMeetingNote ? " meeting-add-button" : ""}`}
-                disabled={
-                  loading ||
-                  busy ||
-                  !!error ||
-                  !!draft ||
-                  !!snapshot.readOnlyReason ||
-                  section === "BOM_Stack_View"
-                }
-                onClick={() => {
-                  reset();
-                  setDraft(initialSubformValues(section, definition.fields));
-                  setNotice("");
-                }}
-              />
+      <Panel
+        className={bomSection ? "subform-panel bom-panel" : "subform-panel"}
+        open={bomSection ? undefined : expanded}
+        onToggle={(event) => {
+          if (event.currentTarget instanceof HTMLDetailsElement)
+            setExpanded(event.currentTarget.open);
+        }}
+      >
+        {!bomSection && (
+          <summary
+            aria-disabled={editing || undefined}
+            onClick={(event) => {
+              if (editing) event.preventDefault();
+            }}
+          >
+            <Icon name="chevron-down" />
+            <span className="subform-panel-title">{definition.label}</span>
+            {!loading && !error && (rowCount > 0 || !expanded) && (
+              <span className="subform-panel-count">{rowCount}</span>
             )}
-          </div>
+          </summary>
+        )}
+        <div className="subform-content">
+          {bomSection
+            ? bomActions && addRow && createPortal(addRow, bomActions)
+            : addRow}
           {error && (
             <p role="alert" className="error">
               {savedRow ? "Row saved. File upload is unfinished. " : ""}
@@ -681,21 +887,47 @@ export function SubformEditor({
           {snapshot.readOnlyReason && (
             <p className="muted">{snapshot.readOnlyReason}</p>
           )}
-          {snapshot.warnings?.map((warning) => (
-            <p key={warning} className="muted">
-              {warning}
-            </p>
-          ))}
           {notice && (
             <p role="status" className="subform-notice">
               {notice}
             </p>
           )}
+          {canSelectBom && selectedBomRow && (
+            <div
+              className="bom-selection-toolbar"
+              role="group"
+              aria-label="BOM row actions"
+            >
+              <span className="bom-selection-status" role="status">
+                Selected <strong>{bomRowLabel(selectedBomRow, bomFields)}</strong>
+              </span>
+              <div className="bom-selection-actions">
+                {renderRecordActions(selectedBomRow)}
+              </div>
+            </div>
+          )}
           {loading ? (
             <p role="status">Loading {definition.label}…</p>
-          ) : draft && !inlineMeetingNote ? (
+          ) : bomSection ? (
+            (!error || rowCount > 0 || !!draft) && (
+              <BomTable
+                label={bomDetail ? "BOM Detail View" : "BOM Stack View"}
+                fields={bomFields}
+                rows={snapshot.rows}
+                selection={
+                  canSelectBom
+                    ? {
+                        id: selectedBomRow?.id,
+                        disabled: editing || editingBlocked,
+                        onChange: setSelectedBomId,
+                      }
+                    : undefined
+                }
+              />
+            )
+          ) : draft && !useRowWindow ? (
             rowEditor
-          ) : inlineMeetingNote ? (
+          ) : meetingNote ? (
             !error && (
               <>
                 {meetingRows.length ? (
@@ -718,9 +950,12 @@ export function SubformEditor({
                                 label={`Edit Meeting Note ${subformRowLabel(section, row, definition.fields)}`}
                                 icon="edit"
                                 disabled={
-                                  busy || !!draft || !!snapshot.readOnlyReason
+                                  editing ||
+                                  editingBlocked ||
+                                  !!snapshot.readOnlyReason
                                 }
-                                onClick={() => {
+                                onClick={(event) => {
+                                  rowOpener.current = event.currentTarget;
                                   reset();
                                   setOriginal(row);
                                   setDraft(structuredClone(row.values));
@@ -732,7 +967,9 @@ export function SubformEditor({
                                 icon="trash"
                                 className="danger"
                                 disabled={
-                                  busy || !!draft || !!snapshot.readOnlyReason
+                                  editing ||
+                                  editingBlocked ||
+                                  !!snapshot.readOnlyReason
                                 }
                                 onClick={() => void deleteMeeting(row)}
                               />
@@ -768,24 +1005,9 @@ export function SubformEditor({
                   </ol>
                 ) : (
                   <div className="meeting-timeline-empty">
-                    <p>No meeting notes yet.</p>
-                    <span>
-                      Add your first meeting to start this client’s history.
-                    </span>
+                    <p>No records</p>
                   </div>
                 )}
-                <button
-                  type="button"
-                  className="meeting-add-new"
-                  disabled={busy || !!draft || !!snapshot.readOnlyReason}
-                  onClick={() => {
-                    reset();
-                    setDraft(initialSubformValues(section, definition.fields));
-                    setNotice("");
-                  }}
-                >
-                  + Add New
-                </button>
               </>
             )
           ) : (
@@ -809,10 +1031,7 @@ export function SubformEditor({
                                 field.type !== 24 &&
                                 field.type !== 19,
                             )
-                            .slice(
-                              0,
-                              section === "BOM_Stack_View" ? undefined : 4,
-                            )
+                            .slice(0, 4)
                             .map(
                               (field) =>
                                 row.labels?.[field.link_name] ||
@@ -822,107 +1041,37 @@ export function SubformEditor({
                             .join(" · ")}
                         </p>
                       </div>
-                      <IconButton
-                        label={`Edit ${definition.label} row ${subformRowLabel(section, row, definition.fields)}`}
-                        icon="edit"
-                        disabled={
-                          busy ||
-                          !!snapshot.readOnlyReason ||
-                          section === "BOM_Stack_View"
-                        }
-                        onClick={() => {
-                          reset();
-                          setOriginal(row);
-                          setDraft(structuredClone(row.values));
-                          setNotice("");
-                        }}
-                      />
-                      <IconButton
-                        label={`Delete ${definition.label} row ${subformRowLabel(section, row, definition.fields)}`}
-                        icon="trash"
-                        className="danger"
-                        disabled={
-                          busy ||
-                          !!snapshot.readOnlyReason ||
-                          section === "BOM_Stack_View"
-                        }
-                        onClick={async () => {
-                          if (
-                            !(await confirm({
-                              title: `Delete ${definition.label.toLowerCase()} record?`,
-                              description: `Delete this ${definition.label.toLowerCase()} record from ${client.name}? It cannot be restored from this widget.`,
-                              confirmLabel: "Delete",
-                              cancelLabel: "Cancel",
-                            }))
-                          )
-                            return;
-                          setBusy(true);
-                          setError("");
-                          try {
-                            await store.remove(client.id, section, row);
-                            await onChanged();
-                            setNotice("Row deleted");
-                            setReload((value) => value + 1);
-                          } catch (reason) {
-                            if (reason instanceof ParentWorkflowError)
-                              await onChanged();
-                            setError(
-                              reason instanceof Error
-                                ? reason.message
-                                : "Delete failed.",
-                            );
-                          } finally {
-                            setBusy(false);
-                          }
-                        }}
-                      />
+                      {renderRecordActions(row)}
                     </article>
                   ))
                 ) : (
-                  <p>No rows yet.</p>
+                  <p>No records</p>
                 )}
               </div>
             )
           )}
-        </section>
-      </div>
+        </div>
+      </Panel>
     </>
   );
-  if (inlineMeetingNote) {
-    if (contextLoading) return <p role="status">Loading form visibility…</p>;
-    if (contextError)
-      return (
-        <p className="error" role="alert">
-          {contextError}
-        </p>
-      );
-    if (!isVisibleClientSubform("Meeting_Note", formContext)) return null;
-    return (
-      <section className="inline-meeting-notes" aria-label="Meeting Note">
-        {content}
-        {draft && (
-          <MeetingNoteWindow
-            editing={!!original}
-            busy={busy}
-            onClose={cancelMeetingRow}
-          >
-            {rowEditor}
-          </MeetingNoteWindow>
-        )}
-      </section>
-    );
-  }
   return (
-    <dialog
-      ref={dialog}
-      className="subform-dialog"
-      aria-labelledby="subform-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        close();
-      }}
-    >
+    <>
       {content}
-    </dialog>
+      {useRowWindow && draft && (
+        <MeetingNoteWindow
+          heading={
+            meetingNote
+              ? undefined
+              : `${original ? "Edit" : "Add"} ${definition.label}`
+          }
+          editing={!!original}
+          busy={busy}
+          opener={rowOpener.current}
+          onClose={cancelRow}
+        >
+          {rowEditor}
+        </MeetingNoteWindow>
+      )}
+    </>
   );
 }

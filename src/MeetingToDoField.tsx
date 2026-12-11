@@ -1,20 +1,23 @@
 import { filterLookupOptions, indexLookupOptions } from "./lookup-options";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { FloatingDropdown } from "./FloatingDropdown";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FloatingDropdown, revealDropdownOption } from "./FloatingDropdown";
 import { Icon } from "./Icon";
 import { IconButton } from "./IconButton";
+import { DropdownIndicator, DropdownOptionMark } from "./DropdownIndicator";
 
 /** Linked work stays in the Meeting Note draft until the note is saved. */
 export function MeetingToDoField({
   value,
   options,
   disabled,
+  loading = false,
   onChange,
   onAddNew,
 }: {
   value: unknown;
   options: { id: string; label: string }[];
   disabled: boolean;
+  loading?: boolean;
   onChange: (value: string[]) => void;
   onAddNew?: () => void;
 }) {
@@ -34,7 +37,9 @@ export function MeetingToDoField({
   const [active, setActive] = useState(0);
   const id = useId();
   const searchRoot = useRef<HTMLDivElement>(null);
-  const expanded = open && !disabled;
+  const searchInput = useRef<HTMLInputElement>(null);
+  const blocked = disabled || loading;
+  const expanded = open && !blocked;
   const available = useMemo(
     () =>
       expanded ? filterLookupOptions(optionIndex, query, selectedIds) : [],
@@ -42,20 +47,18 @@ export function MeetingToDoField({
   );
   const activeIndex = Math.min(active, Math.max(0, available.length - 1));
   useEffect(() => {
+    if (!expanded) return;
     const outside = (event: PointerEvent) => {
       if (!searchRoot.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, []);
-  useEffect(() => {
-    if (expanded)
-      document
-        .getElementById(`${id}-${activeIndex}`)
-        ?.scrollIntoView({ block: "nearest" });
+  }, [expanded]);
+  useLayoutEffect(() => {
+    if (expanded) revealDropdownOption(`${id}-${activeIndex}`);
   }, [expanded, activeIndex, id, query]);
   const choose = (value: string) => {
-    if (disabled || selectedIds.has(value)) return;
+    if (blocked || selectedIds.has(value)) return;
     onChange([...selected, value]);
     setQuery("");
     setOpen(false);
@@ -64,7 +67,7 @@ export function MeetingToDoField({
     <IconButton
       label="New To-Do"
       icon="plus"
-      disabled={disabled}
+      disabled={blocked}
       onClick={onAddNew}
     />
   );
@@ -76,13 +79,23 @@ export function MeetingToDoField({
         if (!e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false);
       }}
     >
-      <div className="todo-design-search-control">
-        <Icon name="search" />
+      <div
+        className="subform-lookup-control dropdown-input"
+        onClick={() => {
+          if (blocked) return;
+          searchInput.current?.focus({ preventScroll: true });
+          setOpen(!expanded);
+          setActive(0);
+          if (expanded) setQuery("");
+        }}
+      >
         <input
+          ref={searchInput}
           role="combobox"
           aria-label="Find To-Do"
-          placeholder="Search existing To-Dos…"
-          disabled={disabled}
+          placeholder={loading ? "loading..." : "Search existing To-Dos…"}
+          disabled={blocked}
+          aria-busy={loading || undefined}
           aria-expanded={expanded}
           aria-controls={expanded ? id : undefined}
           aria-autocomplete="list"
@@ -91,15 +104,7 @@ export function MeetingToDoField({
               ? `${id}-${activeIndex}`
               : undefined
           }
-          value={query}
-          onFocus={() => {
-            setOpen(true);
-            setActive(0);
-          }}
-          onClick={() => {
-            setOpen(true);
-            setActive(0);
-          }}
+          value={loading ? "" : query}
           onChange={(e) => {
             setQuery(e.target.value);
             setOpen(true);
@@ -116,6 +121,7 @@ export function MeetingToDoField({
               e.preventDefault();
               if (expanded && available[activeIndex])
                 choose(available[activeIndex].id);
+              else setOpen(true);
             }
             if (e.key === "ArrowDown" || e.key === "ArrowUp") {
               // A closed menu has no filtered rows yet; resolve only when opening with keys.
@@ -140,10 +146,10 @@ export function MeetingToDoField({
             }
           }}
         />
+        <DropdownIndicator loading={loading} expanded={expanded} />
       </div>
       {expanded && (
         <FloatingDropdown
-          placement="bottom"
           className="client-choice-menu"
           role="listbox"
           id={id}
@@ -161,6 +167,7 @@ export function MeetingToDoField({
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => choose(o.id)}
             >
+              <DropdownOptionMark />
               {o.label}
             </button>
           ))}
@@ -188,7 +195,7 @@ export function MeetingToDoField({
           <IconButton
             label={`Unlink ${optionIndex.byId.get(value)?.label || "To-Do"}`}
             icon="close"
-            disabled={disabled}
+            disabled={blocked}
             onClick={() => onChange(selected.filter((v) => v !== value))}
           />
         </div>

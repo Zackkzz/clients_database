@@ -1,6 +1,7 @@
 import { fetchFollowUpFrequency } from "./form-rules";
 import { DiscardClientDialog } from "./DiscardClientDialog";
 import { ClientChoiceDropdown } from "./ClientChoiceDropdown";
+import { FormChoiceDropdown, SubformLookupDropdown } from "./SubformLookupDropdown";
 import { Icon } from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -10,6 +11,7 @@ import { displayValue, type Client } from "./model";
 import type { FormDefinition, FormField, Json } from "./client-create/types";
 import { countryFields, formPayload } from "./client-create/model";
 import { asObject } from "./client-create/values";
+import type { ClientFormContext } from "./client-form-context";
 import {
   ClientCreateUnknownError,
   hasLookup,
@@ -256,6 +258,7 @@ function CreateRowWindow({
 
 function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
   const id = `create-${path}`;
+  const inSubform = path.includes(".");
   if (field.type === 21)
     return <CreateSubform {...{ field, path, value, change, demo }} />;
   let control;
@@ -271,6 +274,7 @@ function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
   else if (path === "Customer_Type" || path === "Main_Product_Used")
     control = (
       <ClientChoiceDropdown
+        inputId={id}
         field={field}
         path={path}
         value={value}
@@ -281,13 +285,26 @@ function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
   else if (field.lookup)
     control = (
       <ClientChoiceDropdown
+        inputId={id}
         field={field}
         path={path.replace(/\.\d+\./g, ".")}
+        opensOnFocus={!inSubform}
         {...{ value, change, demo }}
       />
     );
-  else if ([12, 13, 14, 15].includes(field.type) || field.choices.length) {
-    const multiple = [14, 15].includes(field.type);
+  else if ([14, 15].includes(field.type))
+    control = (
+      <SubformLookupDropdown
+        inputId={id}
+        label={field.label}
+        options={field.choices.map(({ value, label }) => ({ id: value, label }))}
+        selected={Array.isArray(value) ? value : []}
+        multiple
+        disabled={false}
+        onChange={change}
+      />
+    );
+  else if ([12, 13].includes(field.type) || field.choices.length) {
     control =
       field.type === 13 ? (
         <div className="create-radio">
@@ -305,25 +322,14 @@ function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
           ))}
         </div>
       ) : (
-        <select
-          id={id}
-          multiple={multiple}
-          value={multiple ? ((value as string[]) ?? []) : String(value ?? "")}
-          onChange={(e) =>
-            change(
-              multiple
-                ? [...e.target.selectedOptions].map((o) => o.value)
-                : e.target.value,
-            )
-          }
-        >
-          <option value="">Select an option</option>
-          {field.choices.map((c) => (
-            <option key={c.value} value={c.value}>
-              {c.label}
-            </option>
-          ))}
-        </select>
+        <FormChoiceDropdown
+          inputId={id}
+          label={field.label}
+          options={field.choices.map(({ value, label }) => ({ id: value, label }))}
+          value={String(value ?? "")}
+          clearLabel="clear selection"
+          onChange={change}
+        />
       );
   } else if ([2, 4].includes(field.type))
     control = (
@@ -388,10 +394,14 @@ function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
 /** A dedicated Client create modal keeps parent and new child rows in one draft and one save. */
 export function CreateClientWindow({
   demo,
+  loadFormContext,
+  onRetryFormContext,
   onClose,
   onCreated,
 }: {
   demo: boolean;
+  loadFormContext: () => Promise<ClientFormContext | null>;
+  onRetryFormContext: () => void;
   onClose: () => void;
   onCreated: (client: Client) => void;
 }) {
@@ -424,7 +434,7 @@ export function CreateClientWindow({
   useEffect(() => {
     let active = true;
     setError("");
-    loadCreateDefinition(demo)
+    loadCreateDefinition(demo, loadFormContext)
       .then((d) => {
         if (active) setDefinition(d);
       })
@@ -434,7 +444,7 @@ export function CreateClientWindow({
     return () => {
       active = false;
     };
-  }, [demo, attempt]);
+  }, [demo, loadFormContext, attempt]);
   useEffect(() => {
     if (!Object.keys(values).length) return;
     const guard = (event: BeforeUnloadEvent) => event.preventDefault();
@@ -599,7 +609,13 @@ export function CreateClientWindow({
             </p>
           )}
           {!definition && error && (
-            <button type="button" onClick={() => setAttempt((a) => a + 1)}>
+            <button
+              type="button"
+              onClick={() => {
+                onRetryFormContext();
+                setAttempt((a) => a + 1);
+              }}
+            >
               Retry
             </button>
           )}

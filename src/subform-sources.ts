@@ -231,3 +231,7 @@ lookupSources["BOM.Replacement_Product_Model"] = {
   form: "Product_Model",
   report: "Product_Model_List",
 };
+lookupSources["BOM.Warranty_Type"] = {
+  form: "Warranty_Type",
+  report: "Warranty_Types",
+};

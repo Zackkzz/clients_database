@@ -1,6 +1,23 @@
 import { displayValue } from "./model";
 import type { SubformRow } from "./subforms";
 
+/** Older BOM rows may store the relationship without the Client grid's value. */
+export function bomRelatedValue(
+  row: Record<string, unknown>,
+  field: "C4_Number_Project" | "Site_Project",
+): string {
+  const saved = displayValue(row[field]).trim();
+  if (saved) return saved;
+  const link = row[field === "C4_Number_Project" ? "C4" : "Site"];
+  if (!link || typeof link !== "object") return "";
+  const labelField = field === "C4_Number_Project" ? "C4_Number" : "Site_Address";
+  if (labelField in link) {
+    const label = displayValue((link as Record<string, unknown>)[labelField]).trim();
+    if (label) return label;
+  }
+  return displayValue(link).trim();
+}
+
 function dateKey(value: string) {
   const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value);
   return match ? `${match[3]}-${match[2]}-${match[1]}` : value;
@@ -25,7 +42,7 @@ export function buildBomStack(
     }
   >();
   for (const row of records) {
-    const c4 = displayValue(row.C4_Number_Project);
+    const c4 = bomRelatedValue(row, "C4_Number_Project");
     const lookup = row.Original_Product_Model;
     const model =
       lookup && typeof lookup === "object" && "ID" in lookup

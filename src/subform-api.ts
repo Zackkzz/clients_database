@@ -1,6 +1,6 @@
 import { latestMeeting } from "./latest-meeting";
 import { createToDoCreator, createDemoToDoCreator } from "./todo-create";
-import { buildBomStack } from "./bom-stack";
+import { bomRelatedValue, buildBomStack } from "./bom-stack";
 import { clientEditDefaults } from "./client-load-rules";
 import { clientStaffContactPayload } from "./client-load-rules";
 import { fetchCountryStates, stateSelectionError } from "./form-rules";
@@ -12,6 +12,7 @@ import {
   creatorRequest,
   assertSuccess,
   DataError,
+  isCreatorAccessDenied,
   loadSdk,
   type CreatorData,
 } from "./api";
@@ -24,14 +25,26 @@ import { type SubformDefinition, type SubformField } from "./subform-schema";
 import { displayValue } from "./model";
 import {
   cleanSubformValues,
+  editableSubformFields,
   subformDefinition,
   type SubformRow,
+  type SubformEditorData,
   type SubformSnapshot,
   type SubformStore,
   type SubformValue,
 } from "./subforms";
 
 const app_name = "sungrowauservice";
+const lookupTtlMs = 5 * 60_000;
+const lookupCacheLimit = 64;
+const clientSubformFields = [
+  "ID",
+  "Last_Meeting",
+  "Accounts",
+  ...Object.keys(subformSources).filter(
+    (key) => key !== "BOM" && key !== "Meeting_Note",
+  ),
+];
 const systemFields = new Set([
   "ID",
   "Added_User",
@@ -51,6 +64,25 @@ function id(value: unknown): string {
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
+function embeddedRows(parent: Record<string, unknown>, field: string) {
+  if (!Object.hasOwn(parent, field)) return undefined;
+  const rows = parent[field];
+  if (rows == null || rows === "") return [];
+  if (!Array.isArray(rows) || !rows.every(object))
+    throw new DataError(`Creator returned invalid ${field} subform rows.`);
+  return rows;
+}
+
+function requiredEmbeddedRows(parent: Record<string, unknown>, field: string) {
+  const rows = embeddedRows(parent, field);
+  if (rows === undefined)
+    throw new DataError(
+      `This session cannot read ${field} from Client_Legacy.`,
+      2898,
+    );
+  return rows;
+}
+
 /** The exported application uses dd/MM/yyyy and 24-hour local time. No UTC conversion. */
 export function creatorDate(value: string, outbound: boolean): string {
   if (!value) return "";
@@ -68,6 +100,7 @@ function lookupLabel(row: Record<string, unknown>): string {
     "Name",
     "Business_Name",
     "Staff_name",
+    "Warranty_Type",
     "Country",
     "Site_Address",
     "Project_ID",
@@ -95,6 +128,32 @@ function lookupLabel(row: Record<string, unknown>): string {
 
 export class SubformSaveUnknownError extends DataError {}
 export class ParentWorkflowError extends SubformSaveUnknownError {}
+class SubformWriteMetadataError extends DataError {}
+
+function bomStackSnapshot(rows: Record<string, unknown>[]): SubformSnapshot {
+  return {
+    definition: subformDefinition("BOM_Stack_View"),
+    bomDetailAllowed: rows.length < 300,
+    rows: buildBomStack(rows),
+  };
+}
+
+/** Keep one BOM request for an open Client, shared by both display modes. */
+export function createBomSession(store: SubformStore, clientId: string) {
+  let request: ReturnType<SubformStore["listBom"]> | undefined;
+  return {
+    async load(section: string) {
+      request ??= store.listBom(clientId);
+      const { detail, stack } = await request;
+      if (section === "BOM_Stack_View") return stack;
+      if (detail.status === "rejected") throw detail.reason;
+      return detail.value;
+    },
+    invalidate() {
+      request = undefined;
+    },
+  };
+}
 
 /** Standard Creator APIs only. Lookup/report permissions remain those of the portal user. */
 export function createPortalSubformStore(
@@ -115,6 +174,22 @@ export function createPortalSubformStore(
   ) => Promise<CreatorFieldMetadata[]> = getCreatorFormFields,
 ): SubformStore {
   const definitions = new Map<string, SubformDefinition>();
+  let clientMetadata: Promise<CreatorFieldMetadata[]> | undefined;
+  function getClientFields() {
+    clientMetadata ??= getFields("Client").catch((error) => {
+      clientMetadata = undefined;
+      throw error;
+    });
+    return clientMetadata;
+  }
+  let bomMetadata: Promise<CreatorFieldMetadata[]> | undefined;
+  function getBomFields() {
+    bomMetadata ??= getFields(subformSources.BOM.form).catch((error) => {
+      bomMetadata = undefined;
+      throw error;
+    });
+    return bomMetadata;
+  }
   // Do not retry a possibly committed create. Creator's form API has no idempotency key.
   const attempts = new Map<
     string,
@@ -125,7 +200,11 @@ export function createPortalSubformStore(
       parentError?: ParentWorkflowError;
     }
   >();
-  async function records(report_name: string, criteria?: string) {
+  async function records(
+    report_name: string,
+    criteria?: string,
+    fields?: string,
+  ) {
     const api = await getApi();
     const all: Record<string, unknown>[] = [];
     const seen = new Set<string>();
@@ -135,7 +214,9 @@ export function createPortalSubformStore(
         api.getRecords({
           app_name,
           report_name,
-          field_config: "all",
+          ...(fields
+            ? { field_config: "custom", fields }
+            : { field_config: "all" }),
           max_records: 1000,
           ...(criteria ? { criteria } : {}),
           ...(cursor ? { record_cursor: cursor } : {}),
@@ -153,18 +234,61 @@ export function createPortalSubformStore(
     } while (cursor);
     return all;
   }
+  type LookupRead = {
+    report: string;
+    expires: number;
+    request: ReturnType<typeof records>;
+  };
+  const lookupReads = new Map<string, LookupRead>();
+  function invalidateLookupReport(report: string) {
+    for (const [key, entry] of lookupReads)
+      if (entry.report === report) lookupReads.delete(key);
+  }
+  function lookupRecords(report: string, criteria?: string, fields?: string) {
+    const key = JSON.stringify([report, criteria, fields]);
+    const existing = lookupReads.get(key);
+    if (existing && existing.expires > Date.now()) return existing.request;
+    lookupReads.delete(key);
+    // Keep successful reads within this widget session. A denied or failed request
+    // is retryable, and a response that started before invalidation stays evicted.
+    const entry: LookupRead = {
+      report,
+      expires: Infinity,
+      request: records(report, criteria, fields).then(
+        (rows) => {
+          entry.expires = Date.now() + lookupTtlMs;
+          return rows;
+        },
+        (error) => {
+          if (lookupReads.get(key) === entry) lookupReads.delete(key);
+          throw error;
+        },
+      ),
+    };
+    lookupReads.set(key, entry);
+    if (lookupReads.size > lookupCacheLimit) {
+      const oldest = lookupReads.keys().next().value;
+      if (oldest !== undefined) lookupReads.delete(oldest);
+    }
+    return entry.request;
+  }
   async function definition(key: string) {
     const base = subformDefinition(key);
     if (definitions.has(key)) return definitions.get(key)!;
     const source = subformSources[key];
-    const metadata = await getFields(source?.form ?? "Client");
+    const metadata =
+      key === "BOM"
+        ? await getBomFields()
+        : source
+          ? await getFields(source.form)
+          : await getClientFields();
     if (
       source &&
       !metadata.some(
         (field) => field.link_name === "Client" && field.is_lookup_field,
       )
     ) {
-      throw new DataError(
+      throw new SubformWriteMetadataError(
         "The source form no longer exposes its Client lookup. Check the form configuration.",
       );
     }
@@ -189,6 +313,33 @@ export function createPortalSubformStore(
     definitions.set(key, result);
     return result;
   }
+  async function bomReportRows(clientId: string) {
+    // Stack View can use the report even when form metadata for Detail View is unavailable.
+    const metadata = await getBomFields().catch(
+      () => subformDefinition("BOM").fields,
+    );
+    const fields = metadata
+      .filter(({ type }) => type !== 24) // Add Notes is form copy without a record value.
+      .map(({ link_name }) => link_name);
+    // Read the BOM form's fields independently of which columns either view renders.
+    // Creator's "all" projection would use the report layouts instead.
+    const requested = new Set([
+      "ID",
+      "C4",
+      "Site",
+      "Original_Product_Code",
+      "Dispatch_Date",
+      ...fields,
+    ]);
+    return records(
+      subformSources.BOM.report,
+      `Client == ${id(clientId)}`,
+      [...requested].join(","),
+    );
+  }
+  function meetingReportRows(clientId: string) {
+    return records(subformSources.Meeting_Note.report, `Client == ${id(clientId)}`);
+  }
   function decode(
     record: Record<string, unknown>,
     def: SubformDefinition,
@@ -197,6 +348,13 @@ export function createPortalSubformStore(
     const labels: Record<string, string> = {};
     for (const field of def.fields) {
       const raw = record[field.link_name];
+      if (
+        def.key === "BOM" &&
+        (field.link_name === "C4_Number_Project" || field.link_name === "Site_Project")
+      ) {
+        const label = bomRelatedValue(record, field.link_name);
+        if (label) labels[field.link_name] = label;
+      }
       if (raw == null) continue;
       if (field.is_lookup_field) {
         const ids = (Array.isArray(raw) ? raw : [raw])
@@ -223,14 +381,36 @@ export function createPortalSubformStore(
       labels,
     };
   }
-  async function verifyClient(clientId: string) {
-    id(clientId);
-    const parents = await records("Client_Legacy", `ID == ${clientId}`);
-    if (parents.length !== 1)
+  async function readClientSubforms(clientId: string) {
+    const criteria = `ID == ${id(clientId)}`;
+    const parents = await records(
+      "Client_Legacy",
+      criteria,
+      clientSubformFields.join(","),
+    );
+    if (parents.length !== 1 || parents[0].ID !== clientId)
       throw new DataError(
         "This Client is not accessible in your portal session.",
       );
     return parents[0];
+  }
+  const pendingListParents = new Map<string, ReturnType<typeof readClientSubforms>>();
+  function readClientSubformsForList(clientId: string) {
+    const pending = pendingListParents.get(clientId);
+    if (pending) return pending;
+    // Expanded sections share one parent response. Writes read it afresh.
+    const request = readClientSubforms(clientId).finally(() =>
+      pendingListParents.delete(clientId),
+    );
+    pendingListParents.set(clientId, request);
+    return request;
+  }
+  function directReportRows(clientId: string, key: string) {
+    if (key === "BOM" || key === "BOM_Stack_View") return bomReportRows(clientId);
+    if (key === "Meeting_Note") return meetingReportRows(clientId);
+  }
+  function rowsFor(clientId: string, key: string, parent: Record<string, unknown>) {
+    return directReportRows(clientId, key) ?? requiredEmbeddedRows(parent, key);
   }
   async function syncParent(
     clientId: string,
@@ -241,10 +421,8 @@ export function createPortalSubformStore(
     try {
       const data: Record<string, unknown> = clientEditDefaults();
       if (meeting?.values.Date_field || deletedMeetingId) {
-        const notes = await records(
-          "Meeting_Notes",
-          `Client == ${id(clientId)}`,
-        );
+        const parent = await readClientSubforms(clientId);
+        const notes = await meetingReportRows(clientId);
         // Include the confirmed row directly: report reads may lag behind creation.
         const candidates = notes
           .filter(
@@ -261,7 +439,6 @@ export function createPortalSubformStore(
           });
         // Report visibility can omit a linked note; retain a readable later parent
         // lookup rather than moving Last_Meeting backwards based on a partial list.
-        const parent = await verifyClient(clientId);
         const previous = parent.Last_Meeting;
         if (
           previous &&
@@ -296,163 +473,262 @@ export function createPortalSubformStore(
       );
     }
   }
-  async function dependentDefinition(clientId: string, key: string) {
-    const def = structuredClone(await definition(key));
-    if (key === "Staff") {
-      const allStaff = await records("Client_Staffs");
-      const roles = [
-        ...new Set(
-          allStaff.map((row) => String(row.Role ?? "")).filter(Boolean),
-        ),
-      ];
-      const field = def.fields.find((field) => field.link_name === "Role");
-      if (field) field.choices = roles.map((value) => ({ value, key: value }));
+  function clientChoiceDefinition(
+    base: SubformDefinition,
+    parent: Record<string, unknown>,
+  ) {
+    if (base.key !== "BOM" && base.key !== "Project_Documents") return base;
+    const def = structuredClone(base);
+    function setChoices(linkName: string, values: string[]) {
+      const field = def.fields.find((item) => item.link_name === linkName);
+      if (field)
+        field.choices = [...new Set(values.filter(Boolean))].map((value) => ({
+          value,
+          key: value,
+        }));
     }
-
-    if (key === "Project_Documents" || key === "BOM") {
-      const c4s = await records("C4_Report", `Client == ${id(clientId)}`);
-      const values = [
-        ...new Set(
-          c4s.map((row) => String(row.C4_Number ?? "").trim()).filter(Boolean),
-        ),
-      ];
-      const field = def.fields.find(
-        (field) =>
-          field.link_name ===
-          (key === "BOM" ? "C4_Number_Project" : "C4_Project"),
+    const c4s = embeddedRows(parent, "C4") ?? [];
+    setChoices(
+      def.key === "BOM" ? "C4_Number_Project" : "C4_Project",
+      c4s.map((row) => displayValue(row.C4_Number).trim()),
+    );
+    if (def.key === "BOM") {
+      const sites = embeddedRows(parent, "Site") ?? [];
+      setChoices(
+        "Site_Project",
+        sites.map((row) => displayValue(row.Site_Address)),
       );
-      if (field) field.choices = values.map((value) => ({ value, key: value }));
-    }
-    if (key === "BOM") {
-      const sites = await records("Sites", `Client == ${id(clientId)}`);
-      const values = [
-        ...new Set(
-          sites.map((row) => String(row.Site_Address ?? "")).filter(Boolean),
-        ),
-      ];
-      const field = def.fields.find(
-        (field) => field.link_name === "Site_Project",
-      );
-      if (field) field.choices = values.map((value) => ({ value, key: value }));
     }
     return def;
   }
-  async function currentRow(
-    clientId: string,
-    key: string,
+  async function staffRoleDefinition(
+    base: SubformDefinition,
+    fallbackRoles: () => string[],
+    readRoles: typeof records,
+  ) {
+    const role = staffRoleField(base);
+    if (!role) return base;
+    // The native role picker uses distinct roles across clients.
+    const roles = await readRoles("Client_Staffs", undefined, "Role")
+      .then((rows) => rows.map((row) => displayValue(row.Role)))
+      .catch((error) => {
+        if (!isCreatorAccessDenied(error)) throw error;
+        return fallbackRoles();
+      });
+    const choices = [...new Set([
+      ...(role.choices ?? []).map(({ value }) => value),
+      ...roles,
+    ].filter(Boolean))].map((value) => ({ value, key: value }));
+    return {
+      ...base,
+      fields: base.fields.map((field) => field === role ? { ...field, choices } : field),
+    };
+  }
+  function staffRoleField(def: SubformDefinition) {
+    return def.key === "Staff" ? def.fields.find(({ link_name }) => link_name === "Role") : undefined;
+  }
+  function assertCurrentRow(
+    rows: Record<string, unknown>[],
+    def: SubformDefinition,
     existing: SubformRow,
   ) {
-    const source = subformSources[key];
-    const def = await definition(key);
-    const rows = await records(
-      source.report,
-      `ID == ${id(existing.id)} && Client == ${id(clientId)}`,
-    );
+    const rowId = id(existing.id);
+    const matches = rows.filter((row) => row.ID === rowId);
     if (
-      rows.length !== 1 ||
-      decode(rows[0], def).revision !== existing.revision
+      matches.length !== 1 ||
+      decode(matches[0], def).revision !== existing.revision
     )
       throw new DataError(
         "This row changed or is no longer available. Reload before saving.",
       );
   }
   const completedDeletes = new Map<string, ParentWorkflowError | null>();
-  return {
-    todoCreator: createToDoCreator(getApi, getFields, records),
-    async list(clientId, key) {
-      if (key === "BOM_Stack_View") {
-        await verifyClient(clientId);
-        const rows = await records("BOM_Record", `Client == ${id(clientId)}`);
-        return {
-          definition: subformDefinition(key),
-          bomDetailAllowed: rows.length < 300,
-          rows: buildBomStack(rows),
-          options: {},
-          readOnlyReason: "Generated BOM summary",
-        };
-      }
-      const def = await dependentDefinition(clientId, key);
-      const parent = await verifyClient(clientId);
-      const source = subformSources[key];
-      if (!source) {
-        const raw = parent[key];
-        return {
-          definition: def,
-          rows: Array.isArray(raw)
-            ? raw.filter(object).map((record) => decode(record, def))
-            : [],
-          options: {},
-          readOnlyReason:
-            key === "BOM_Stack_View"
-              ? "BOM Stack View is generated by the original Client workflow."
-              : "This inline subform has no standalone form for Create Record. It remains read-only here.",
-        };
-      }
-      const rawRows = await records(source.report, `Client == ${id(clientId)}`);
-      if (key === "BOM" && rawRows.length >= 300)
-        return {
-          definition: def,
-          rows: [],
-          options: {},
-          bomDetailAllowed: false,
-          readOnlyReason:
-            "This Client has 300 or more BOM records. Use BOM Stack View.",
-        };
-      const options: SubformSnapshot["options"] = {};
-      const warnings: string[] = [];
-      const lookupCache = new Map<string, Promise<Record<string, unknown>[]>>();
-      await Promise.all(
-        def.fields
-          .filter((field) => field.is_lookup_field)
-          .map(async (field) => {
-            const target = lookupSources[source.form + "." + field.link_name];
-            if (!target) {
-              warnings.push(
-                `Lookup choices for ${field.display_name} are unavailable.`,
-              );
-              return;
-            }
-            try {
-              // Match the native Meeting Note lookup: this Client or unassigned tasks.
-              const criteria =
-                source.form === "Meeting_Note" && field.link_name === "To_Do"
-                  ? `(Client == ${id(clientId)} || Client == null)`
-                  : undefined;
-              const cacheKey = target.report + (criteria ?? "");
-              if (!lookupCache.has(cacheKey))
-                lookupCache.set(cacheKey, records(target.report, criteria));
-              const choices = await lookupCache.get(cacheKey)!;
-              options[field.link_name] = choices.map((row) => ({
-                id: id(row.ID),
-                label:
-                  source.form === "Meeting_Note" && field.link_name === "To_Do"
-                    ? displayValue(row.Subject_field) || id(row.ID)
-                    : lookupLabel(row),
-              }));
-            } catch {
-              warnings.push(
-                `Cannot load ${field.display_name} choices. Check access to ${target.report}.`,
-              );
-            }
-          }),
-      );
-      const unsupported = def.fields.filter(
-        (field) => field.mandatory && !supportedTypes.has(field.type),
-      );
+  async function subformSnapshot(
+    key: string,
+    parent: Record<string, unknown>,
+    rawRows: Record<string, unknown>[],
+  ): Promise<SubformSnapshot> {
+    const source = subformSources[key];
+    if (key === "BOM" && rawRows.length >= 300)
       return {
-        rows: rawRows.map((record) => decode(record, def)),
-        options,
-        definition: {
-          ...def,
-          fields: def.fields.filter((field) => supportedTypes.has(field.type)),
-        },
-        warnings,
-        ...(unsupported.length
-          ? {
-              readOnlyReason: `Required fields need controls not supported yet: ${unsupported.map((field) => field.display_name).join(", ")}.`,
-            }
-          : {}),
+        definition: subformDefinition(key),
+        rows: [],
+        bomDetailAllowed: false,
+        readOnlyReason:
+          "This Client has 300 or more BOM records. Use Stack View.",
       };
+    let metadataRestricted = false;
+    const base = await definition(key).catch((error) => {
+      if (
+        !isCreatorAccessDenied(error) &&
+        !(error instanceof SubformWriteMetadataError)
+      )
+        throw error;
+      metadataRestricted = true;
+      const fallback = subformDefinition(key);
+      return {
+        ...fallback,
+        fields: fallback.fields.filter((field) =>
+          isVisibleSubformField(key, field.link_name),
+        ),
+      };
+    });
+    const def = metadataRestricted ? base : clientChoiceDefinition(base, parent);
+    if (!source) {
+      return {
+        definition: def,
+        rows: rawRows.map((record) => decode(record, def)),
+        readOnlyReason: "This inline subform is read-only in the widget.",
+      };
+    }
+    const unsupported = def.fields.filter(
+      (field) => field.mandatory && !supportedTypes.has(field.type),
+    );
+    const displayFields = def.fields.filter((field) =>
+      supportedTypes.has(field.type),
+    );
+    // Report values can be readable even when form metadata omits the field.
+    const reportOnlyDispatchDate =
+      key === "BOM" &&
+      !displayFields.some((field) => field.link_name === "Dispatch_Date") &&
+      rawRows.some((record) => Object.hasOwn(record, "Dispatch_Date"));
+    if (reportOnlyDispatchDate) {
+      const status = displayFields.findIndex((field) => field.link_name === "Status");
+      displayFields.splice(status < 0 ? displayFields.length : status, 0, {
+        link_name: "Dispatch_Date",
+        display_name: "Dispatch Date",
+        type: 10,
+        readOnly: true,
+      });
+    }
+    const readOnlyReason = metadataRestricted
+      ? "This session can view the rows. Editing requires access to the related form."
+      : unsupported.length
+        ? `Required fields need controls not supported yet: ${unsupported.map((field) => field.display_name).join(", ")}.`
+        : undefined;
+    return {
+      rows: rawRows.map((record) => {
+        const row = decode(record, def);
+        if (reportOnlyDispatchDate) {
+          row.labels = {
+            ...row.labels,
+            Dispatch_Date: displayValue(record.Dispatch_Date),
+          };
+        }
+        return row;
+      }),
+      definition: {
+        ...def,
+        fields: displayFields,
+      },
+      ...(key === "BOM" ? { bomDetailAllowed: true } : {}),
+      readOnlyReason,
+    };
+  }
+  async function loadEditor(
+    clientId: string,
+    key: string,
+    snapshot: SubformSnapshot,
+  ): Promise<SubformEditorData> {
+    const editable = editorDefinition(key, snapshot);
+    if (!editable)
+      throw new DataError("This section is read-only in your portal session.");
+    const [def, results] = await Promise.all([
+      staffRoleDefinition(
+        editable,
+        () => snapshot.rows.map((row) => row.labels?.Role || displayValue(row.values.Role)),
+        lookupRecords,
+      ),
+      Promise.all(editorLookupFields(clientId, editable)
+        .map(async ({ field, report, criteria, toDo }) => {
+          if (!report)
+            return { warning: `Lookup choices for ${field.display_name} are unavailable.` };
+          try {
+            const choices = await lookupRecords(report, criteria);
+            return {
+              field: field.link_name,
+              choices: choices.map((row) => ({
+                id: id(row.ID),
+                label: toDo ? displayValue(row.Subject_field) || id(row.ID) : lookupLabel(row),
+              })),
+            };
+          } catch {
+            return { warning: `Cannot load ${field.display_name} choices. Check access to ${report}.` };
+          }
+        })),
+    ]);
+    const options: SubformEditorData["options"] = {};
+    const warnings: string[] = [];
+    for (const result of results) {
+      if (result.choices) options[result.field] = result.choices;
+      else warnings.push(result.warning);
+    }
+    return { definition: def, options, warnings };
+  }
+  function editorDefinition(key: string, snapshot: SubformSnapshot) {
+    return subformSources[key] && !snapshot.readOnlyReason && snapshot.definition?.key === key
+      ? snapshot.definition
+      : undefined;
+  }
+  function editorLookupFields(clientId: string, def: SubformDefinition) {
+    return editableSubformFields(def.key, def.fields)
+      .filter((field) => field.is_lookup_field)
+      .map((field) => {
+        // Match the native Meeting Note lookup: this Client or unassigned tasks.
+        const toDo = def.key === "Meeting_Note" && field.link_name === "To_Do";
+        return {
+          field,
+          report: lookupSources[`${def.form}.${field.link_name}`]?.report,
+          criteria: toDo ? `(Client == ${id(clientId)} || Client == null)` : undefined,
+          toDo,
+        };
+      });
+  }
+  const todoCreator = createToDoCreator(getApi, getFields, lookupRecords);
+  return {
+    todoCreator: {
+      load: todoCreator.load,
+      async save(fields, values) {
+        try {
+          return await todoCreator.save(fields, values);
+        } finally {
+          invalidateLookupReport("To_Do_List");
+        }
+      },
+    },
+    prefetchEditor(clientId, key, snapshot) {
+      const def = editorDefinition(key, snapshot);
+      if (!def) return;
+      const requests = editorLookupFields(clientId, def).flatMap(({ report, criteria }) =>
+        report ? [lookupRecords(report, criteria)] : [],
+      );
+      if (staffRoleField(def)) requests.push(lookupRecords("Client_Staffs", undefined, "Role"));
+      // The editor attaches to the same requests. Failures are evicted and can
+      // be retried when the editor opens, without affecting the visible rows.
+      void Promise.allSettled(requests);
+    },
+    loadEditor,
+    clearEditorCache() {
+      lookupReads.clear();
+    },
+    async list(clientId, key) {
+      const [parent, reportRows] = await Promise.all([
+        readClientSubformsForList(clientId),
+        directReportRows(clientId, key),
+      ]);
+      const rows = reportRows ?? requiredEmbeddedRows(parent, key);
+      if (key === "BOM_Stack_View") return bomStackSnapshot(rows);
+      return subformSnapshot(key, parent, rows);
+    },
+    async listBom(clientId) {
+      const [parent, rows] = await Promise.all([
+        readClientSubformsForList(clientId),
+        bomReportRows(clientId),
+      ]);
+      const [detail] = await Promise.allSettled([
+        subformSnapshot("BOM", parent, rows),
+      ]);
+      return { detail, stack: bomStackSnapshot(rows) };
     },
     async save(
       clientId,
@@ -469,14 +745,21 @@ export function createPortalSubformStore(
         throw new DataError(
           "This inline subform has no standalone form for Create Record.",
         );
-      if (
-        key === "BOM" &&
-        (await records("BOM_Record", `Client == ${id(clientId)}`)).length >= 300
-      )
+      const base = await definition(key);
+      const parent = await readClientSubforms(clientId);
+      const currentRows =
+        key === "BOM" || existing
+          ? await rowsFor(clientId, key, parent)
+          : undefined;
+      if (key === "BOM" && (currentRows?.length ?? 0) >= 300)
         throw new DataError(
           "This Client has 300 or more BOM records. Use BOM Stack View.",
         );
-      const def = await dependentDefinition(clientId, key);
+      const def = await staffRoleDefinition(
+        clientChoiceDefinition(base, parent),
+        () => (embeddedRows(parent, "Staff") ?? []).map((row) => displayValue(row.Role)),
+        records,
+      );
       let fields = def.fields;
       if (
         fields.some((field) => field.link_name === "Country") &&
@@ -543,8 +826,7 @@ export function createPortalSubformStore(
           "The previous save may have completed. Refresh and check the rows before creating again.",
         );
       }
-      await verifyClient(clientId);
-      if (existing) await currentRow(clientId, key, existing);
+      if (existing) assertCurrentRow(currentRows ?? [], base, existing);
       const data: Record<string, unknown> = {
         ...(key === "Staff" ? clientStaffContactPayload(cleaned) : cleaned),
         Client: clientId,
@@ -577,7 +859,10 @@ export function createPortalSubformStore(
                 payload: { data },
               }),
           true,
-        );
+        ).finally(() => {
+          invalidateLookupReport(source.report);
+          if (key === "Meeting_Note") invalidateLookupReport("To_Do_List");
+        });
         assertSuccess(response);
         const item = response.result?.[0]?.data ?? response.data;
         const record = Array.isArray(item) ? item[0] : item;
@@ -644,8 +929,9 @@ export function createPortalSubformStore(
         throw new DataError(
           "Inline subform deletion is unavailable through a standalone form.",
         );
-      await verifyClient(clientId);
-      await currentRow(clientId, key, existing);
+      const def = await definition(key);
+      const parent = await readClientSubforms(clientId);
+      assertCurrentRow(await rowsFor(clientId, key, parent), def, existing);
       const api = await getApi();
       assertSuccess(
         await creatorRequest(
@@ -656,7 +942,10 @@ export function createPortalSubformStore(
             payload: {},
           }),
           true,
-        ),
+        ).finally(() => {
+          invalidateLookupReport(source.report);
+          if (key === "Meeting_Note") invalidateLookupReport("To_Do_List");
+        }),
       );
       completedDeletes.set(deleteKey, null);
       try {
@@ -683,12 +972,10 @@ export function createPortalSubformStore(
         throw new DataError("Unknown file field.");
       if (file.size > 50 * 1024 * 1024)
         throw new DataError("The file must be 50 MB or smaller.");
-      await verifyClient(clientId);
-      const rows = await records(
-        source.report,
-        `ID == ${id(existing.id)} && Client == ${id(clientId)}`,
-      );
-      if (rows.length !== 1)
+      const parent = await readClientSubforms(clientId);
+      const rows = await rowsFor(clientId, key, parent);
+      const rowId = id(existing.id);
+      if (rows.filter((row) => row.ID === rowId).length !== 1)
         throw new DataError("This row does not belong to the selected Client.");
       assertSuccess(
         await creatorRequest(
@@ -713,23 +1000,7 @@ export function createDemoSubformStore(): SubformStore {
   function snapshot(client: string, form: string) {
     subformDefinition(form);
     const key = client + ":" + form;
-    if (!data.has(key)) {
-      const options: SubformSnapshot["options"] = {};
-      for (const field of subformDefinition(form).fields) {
-        if (field.is_lookup_field)
-          options[field.link_name] =
-            field.link_name === "Country"
-              ? [
-                  { id: "demo-au", label: "Australia" },
-                  { id: "demo-nz", label: "New Zealand" },
-                ]
-              : [
-                  { id: "demo-option-1", label: "Demo option 1" },
-                  { id: "demo-option-2", label: "Demo option 2" },
-                ];
-      }
-      data.set(key, { rows: [], options });
-    }
+    if (!data.has(key)) data.set(key, { rows: [] });
     return data.get(key)!;
   }
   function check(rows: SubformRow[], current: SubformRow) {
@@ -737,13 +1008,53 @@ export function createDemoSubformStore(): SubformStore {
     if (!found || found.revision !== current.revision)
       throw new DataError("This row changed. Reload before saving.");
   }
+  async function list(client: string, form: string): Promise<SubformSnapshot> {
+    if (form === "BOM_Stack_View") {
+      const rows = snapshot(client, "BOM").rows;
+      return bomStackSnapshot(
+        rows.map(({ values, labels }) => ({
+          ...values,
+          Original_Product_Model: values.Original_Product_Model
+            ? {
+                ID: values.Original_Product_Model,
+                display_value:
+                  labels?.Original_Product_Model ??
+                  values.Original_Product_Model,
+              }
+            : values.Original_Product_Model,
+        })),
+      );
+    }
+    const result = structuredClone(snapshot(client, form));
+    if (form === "BOM") result.bomDetailAllowed = result.rows.length < 300;
+    return result;
+  }
   return {
     todoCreator: createDemoToDoCreator((option) => todos.push(option)),
-    async list(client, form) {
-      const result = structuredClone(snapshot(client, form));
+    list,
+    prefetchEditor() {},
+    async loadEditor(_client, form) {
+      const options: SubformEditorData["options"] = {};
+      for (const field of subformDefinition(form).fields) {
+        if (field.is_lookup_field)
+          options[field.link_name] = field.link_name === "Country"
+            ? [
+                { id: "demo-au", label: "Australia" },
+                { id: "demo-nz", label: "New Zealand" },
+              ]
+            : [
+                { id: "demo-option-1", label: "Demo option 1" },
+                { id: "demo-option-2", label: "Demo option 2" },
+              ];
+      }
       if (form === "Meeting_Note")
-        result.options.To_Do = [...(result.options.To_Do ?? []), ...todos];
-      return result;
+        options.To_Do = [...(options.To_Do ?? []), ...todos];
+      return { options };
+    },
+    clearEditorCache() {},
+    async listBom(client) {
+      const [detail] = await Promise.allSettled([list(client, "BOM")]);
+      return { detail, stack: await list(client, "BOM_Stack_View") };
     },
     async save(
       client,

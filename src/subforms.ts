@@ -20,17 +20,34 @@ export interface SubformOption {
   id: string;
   label: string;
 }
-export interface SubformSnapshot {
-  rows: SubformRow[];
+export interface SubformEditorData {
   options: Record<string, SubformOption[]>;
   definition?: SubformDefinition;
-  readOnlyReason?: string;
   warnings?: string[];
+}
+export interface SubformSnapshot {
+  rows: SubformRow[];
+  definition?: SubformDefinition;
+  readOnlyReason?: string;
   bomDetailAllowed?: boolean;
+}
+export interface BomViews {
+  detail: PromiseSettledResult<SubformSnapshot>;
+  stack: SubformSnapshot;
 }
 export interface SubformStore {
   todoCreator?: import("./todo-create").ToDoCreator;
   list(clientId: string, subform: string): Promise<SubformSnapshot>;
+  listBom(clientId: string): Promise<BomViews>;
+  /** Start lookup reads without delaying display of the section's records. */
+  prefetchEditor(clientId: string, subform: string, snapshot: SubformSnapshot): void;
+  /** Resolve editor choices, reusing any prefetched reads. */
+  loadEditor(
+    clientId: string,
+    subform: string,
+    snapshot: SubformSnapshot,
+  ): Promise<SubformEditorData>;
+  clearEditorCache(): void;
   save(
     clientId: string,
     subform: string,
@@ -61,6 +78,7 @@ export function editableSubformFields(key: string, fields?: SubformField[]) {
   return (fields ?? subformDefinition(key).fields).filter(
     (field) =>
       ![9, 20, 21, 24, 26].includes(field.type) &&
+      !field.readOnly &&
       field.link_name !== "Client" &&
       isWritableSubformField(key, field.link_name),
   );

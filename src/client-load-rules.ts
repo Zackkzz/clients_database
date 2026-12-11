@@ -1,4 +1,5 @@
 import type { ClientFormContext } from "./client-form-context";
+import { creatorTeams } from "./team-reference";
 
 /** Initial load does not fire Country's input handler. Edit preserves its saved State. */
 export function clientStateVisible(
@@ -48,11 +49,11 @@ export function clientEditDefaults() {
   return { Is_Subform: true, Show_BOM: true, BOM_Display: null };
 }
 
-/** Client edit-load hides Channel Sales and Meeting Notes for every other team. */
+/** The Creator workflow identifies the team allowed to see this section by record ID. */
 export function clientChannelSalesVisible(
   context: ClientFormContext | null | undefined,
 ) {
-  return context?.teamId === "3932750000196993014";
+  return context?.teamId === creatorTeams.channelSales.id;
 }
 
 const channelSalesFields = new Set([
@@ -72,7 +73,8 @@ export function clientEditFieldVisible(
     return false;
   // The shared workflow only enters these branches when a Staff record exists.
   if (name === "Service_Ticket_Default")
-    return context === null || context?.sales === false;
-  if (name === "Follow_Up_Frequency" && context && !context.sales) return false;
+    return context !== undefined && context?.teamCategory !== "sales";
+  if (name === "Follow_Up_Frequency" && context?.teamCategory !== "sales")
+    return false;
   return !channelSalesFields.has(name) || clientChannelSalesVisible(context);
 }

@@ -1,55 +1,64 @@
 import { filterLookupOptions, indexLookupOptions } from "./lookup-options";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { FloatingDropdown } from "./FloatingDropdown";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { FloatingDropdown, revealDropdownOption } from "./FloatingDropdown";
 import { Icon } from "./Icon";
+import { DropdownIndicator, DropdownOptionMark } from "./DropdownIndicator";
 
 /** Searchable lookup with a top-layer menu, so dialog scrolling cannot clip choices. */
 export function SubformLookupDropdown({
+  inputId,
   label,
   options,
   selected,
   multiple,
   disabled,
+  loading = false,
+  inlineSelection = false,
+  placeholder = "Find an option…",
   onChange,
 }: {
+  inputId?: string;
   label: string;
   options: { id: string; label: string }[];
   selected: string[];
   multiple: boolean;
   disabled: boolean;
+  loading?: boolean;
+  inlineSelection?: boolean;
+  placeholder?: string;
   onChange: (value: string | string[]) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const wrapper = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const id = useId();
   const optionIndex = useMemo(
     () => indexLookupOptions(options, true),
     [options],
   );
   const selectedIds = useMemo(() => new Set(selected), [selected]);
-  const expanded = open && !disabled;
+  const blocked = disabled || loading;
+  const expanded = open && !blocked;
   const matches = useMemo(
     () => (expanded ? filterLookupOptions(optionIndex, query) : []),
     [expanded, optionIndex, query],
   );
   const activeIndex = Math.min(active, Math.max(0, matches.length - 1));
   useEffect(() => {
+    if (!expanded) return;
     const outside = (event: PointerEvent) => {
       if (!wrapper.current?.contains(event.target as Node)) setOpen(false);
     };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
-  }, []);
-  useEffect(() => {
-    if (expanded)
-      document
-        .getElementById(`${id}-${activeIndex}`)
-        ?.scrollIntoView({ block: "nearest" });
+  }, [expanded]);
+  useLayoutEffect(() => {
+    if (expanded) revealDropdownOption(`${id}-${activeIndex}`);
   }, [activeIndex, expanded, id, query]);
   function choose(value: string) {
-    if (disabled) return;
+    if (blocked) return;
     onChange(
       multiple
         ? selectedIds.has(value)
@@ -70,32 +79,42 @@ export function SubformLookupDropdown({
           setOpen(false);
       }}
     >
-      {selected.length > 0 && (
-        <div className="subform-lookup-chips">
-          {selected.map((value) => (
-            <span key={value}>
-              {optionIndex.byId.get(value)?.label ??
-                `Current selection (${value})`}
+      <div
+        className="subform-lookup-control dropdown-input"
+        onClick={() => {
+          if (blocked) return;
+          input.current?.focus({ preventScroll: true });
+          setOpen(!expanded);
+          setActive(0);
+          if (expanded) setQuery("");
+        }}
+      >
+        {!inlineSelection && selected.map((value) => {
+          const optionLabel = optionIndex.byId.get(value)?.label;
+          return (
+            <span className="subform-lookup-chip" key={value}>
+              <span>{optionLabel ?? `Current selection (${value})`}</span>
               <button
                 type="button"
-                aria-label={`Remove ${label}: ${optionIndex.byId.get(value)?.label ?? value}`}
-                disabled={disabled}
-                onClick={() =>
-                  onChange(
-                    multiple ? selected.filter((item) => item !== value) : "",
-                  )
-                }
+                aria-label={`Remove ${label}: ${optionLabel ?? value}`}
+                disabled={blocked}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  input.current?.focus({ preventScroll: true });
+                  onChange(multiple ? selected.filter((item) => item !== value) : "");
+                }}
               >
                 <Icon name="close" size={14} />
               </button>
             </span>
-          ))}
-        </div>
-      )}
-      <div className="subform-lookup-control">
+          );
+        })}
         <input
+          id={inputId}
+          ref={input}
           role="combobox"
           aria-label={`Find ${label}`}
+          aria-busy={loading || undefined}
           aria-autocomplete="list"
           aria-expanded={expanded}
           aria-controls={expanded ? id : undefined}
@@ -104,17 +123,11 @@ export function SubformLookupDropdown({
               ? `${id}-${activeIndex}`
               : undefined
           }
-          placeholder="Find an option…"
-          value={query}
-          disabled={disabled}
-          onFocus={() => {
-            setOpen(true);
-            setActive(0);
-          }}
-          onClick={() => {
-            setOpen(true);
-            setActive(0);
-          }}
+          placeholder={loading ? "loading..." : !inlineSelection && selected.length ? undefined : placeholder}
+          value={loading ? "" : inlineSelection && !expanded && selected[0]
+            ? (optionIndex.byId.get(selected[0])?.label ?? selected[0])
+            : query}
+          disabled={blocked}
           onChange={(event) => {
             setQuery(event.target.value);
             setOpen(true);
@@ -155,9 +168,7 @@ export function SubformLookupDropdown({
             }
           }}
         />
-        <span aria-hidden="true">
-          <Icon name="chevron-down" />
-        </span>
+        <DropdownIndicator loading={loading} expanded={expanded} />
       </div>
       {expanded && (
         <FloatingDropdown
@@ -179,9 +190,9 @@ export function SubformLookupDropdown({
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => choose(option.id)}
             >
-              <span className="subform-option-check" aria-hidden="true">
-                {selectedIds.has(option.id) && <Icon name="check" size={14} />}
-              </span>
+              {multiple && option.id !== "" && (
+                <DropdownOptionMark selected={selectedIds.has(option.id)} />
+              )}
               {option.label}
             </button>
           ))}
@@ -189,5 +200,42 @@ export function SubformLookupDropdown({
         </FloatingDropdown>
       )}
     </div>
+  );
+}
+
+/** Show a fixed set of single-choice values with the same searchable menu. */
+export function FormChoiceDropdown({
+  inputId,
+  label,
+  options,
+  value,
+  onChange,
+  clearLabel,
+  disabled = false,
+  loading = false,
+}: {
+  inputId?: string;
+  label: string;
+  options: { id: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
+  clearLabel?: string;
+  disabled?: boolean;
+  loading?: boolean;
+}) {
+  return (
+    <SubformLookupDropdown
+      inputId={inputId}
+      label={label}
+      options={clearLabel && value ? [{ id: "", label: clearLabel }, ...options] : options}
+      selected={value ? [value] : []}
+      multiple={false}
+      inlineSelection
+      disabled={disabled}
+      loading={loading}
+      onChange={(next) => {
+        if (typeof next === "string" && next !== value) onChange(next);
+      }}
+    />
   );
 }

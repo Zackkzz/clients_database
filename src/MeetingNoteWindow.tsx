@@ -2,30 +2,39 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconButton } from "./IconButton";
 
-/** A separate top-layer editor keeps the Client form and note table in place. */
+/** A separate top-layer editor keeps the Client form and related records in place. */
 export function MeetingNoteWindow({
   children,
   heading,
   editing,
   busy,
+  opener,
   onClose,
 }: {
   children: ReactNode;
   heading?: string;
   editing: boolean;
   busy: boolean;
+  opener?: HTMLElement | null;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
+    const previous = opener ?? (document.activeElement as HTMLElement | null);
     const node = dialog.current;
     node?.showModal();
-    node?.querySelector<HTMLInputElement>("input:not([disabled])")?.focus();
+    node
+      ?.querySelector<HTMLElement>(
+        "input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled])",
+      )
+      ?.focus();
     return () => {
       node?.close();
-      previous?.focus();
+      const destination = previous?.matches(":disabled")
+        ? previous.closest("details")?.querySelector("summary")
+        : previous;
+      destination?.focus({ preventScroll: true });
     };
   }, []);
   return createPortal(
