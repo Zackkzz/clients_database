@@ -327,7 +327,7 @@ function CreateField({ field, path, value, change, demo }: CreateFieldProps) {
           label={field.label}
           options={field.choices.map(({ value, label }) => ({ id: value, label }))}
           value={String(value ?? "")}
-          clearLabel="clear selection"
+          clearable
           onChange={change}
         />
       );

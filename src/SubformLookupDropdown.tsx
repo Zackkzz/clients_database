@@ -12,6 +12,7 @@ export function SubformLookupDropdown({
   selected,
   multiple,
   disabled,
+  clearable = false,
   loading = false,
   inlineSelection = false,
   placeholder = "Find an option…",
@@ -23,6 +24,7 @@ export function SubformLookupDropdown({
   selected: string[];
   multiple: boolean;
   disabled: boolean;
+  clearable?: boolean;
   loading?: boolean;
   inlineSelection?: boolean;
   placeholder?: string;
@@ -168,7 +170,31 @@ export function SubformLookupDropdown({
             }
           }}
         />
-        <DropdownIndicator loading={loading} expanded={expanded} />
+        {inlineSelection &&
+        !multiple &&
+        clearable &&
+        selected.length > 0 &&
+        !loading ? (
+          <button
+            type="button"
+            className="dropdown-clear-button"
+            aria-label={`Clear ${label}`}
+            disabled={disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              input.current?.focus({ preventScroll: true });
+              onChange("");
+              setQuery("");
+              setActive(0);
+              setOpen(false);
+            }}
+          >
+            <Icon name="close" size={14} />
+          </button>
+        ) : (
+          <DropdownIndicator loading={loading} expanded={expanded} />
+        )}
       </div>
       {expanded && (
         <FloatingDropdown
@@ -210,7 +236,7 @@ export function FormChoiceDropdown({
   options,
   value,
   onChange,
-  clearLabel,
+  clearable,
   disabled = false,
   loading = false,
 }: {
@@ -219,7 +245,7 @@ export function FormChoiceDropdown({
   options: { id: string; label: string }[];
   value: string;
   onChange: (value: string) => void;
-  clearLabel?: string;
+  clearable?: boolean;
   disabled?: boolean;
   loading?: boolean;
 }) {
@@ -227,11 +253,12 @@ export function FormChoiceDropdown({
     <SubformLookupDropdown
       inputId={inputId}
       label={label}
-      options={clearLabel && value ? [{ id: "", label: clearLabel }, ...options] : options}
+      options={options}
       selected={value ? [value] : []}
       multiple={false}
       inlineSelection
       disabled={disabled}
+      clearable={clearable}
       loading={loading}
       onChange={(next) => {
         if (typeof next === "string" && next !== value) onChange(next);

@@ -2193,6 +2193,31 @@ input[type="checkbox"]:focus {
   pointer-events: none;
 }
 .dropdown-indicator span, .dropdown-indicator svg { display: block; }
+.dropdown-clear-button {
+  position: absolute;
+  inset-inline-end: 12px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: pointer;
+}
+.dropdown-clear-button:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+}
+.dropdown-clear-button:disabled { cursor: not-allowed; }
+.dropdown-clear-button:focus-visible {
+  outline: 2px solid var(--focus-border);
+  outline-offset: 1px;
+}
 .dropdown-chevron-expanded { transform: rotate(180deg); }
 .dropdown-spinner {
   inline-size: 14px;

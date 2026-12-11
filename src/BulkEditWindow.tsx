@@ -217,7 +217,7 @@ export function BulkEditWindow({
                             label="New Priority"
                             value={changes.priority}
                             options={priorityChoices.map((value) => ({ id: value, label: value }))}
-                            clearLabel="Clear priority"
+                            clearable={true}
                             onChange={(next) =>
                               setChanges((old) => ({
                                 ...old,
@@ -292,7 +292,7 @@ export function BulkEditWindow({
                               value={changes.state}
                               options={states.choices.map((value) => ({ id: value, label: value }))}
                               loading={states.loading}
-                              clearLabel="Clear state"
+                              clearable
                               onChange={(next) =>
                                 setChanges((old) => ({
                                   ...old,

@@ -76,7 +76,7 @@ export function renderClientDetailFields({
               options={field.choices.map(({ value, label }) => ({ id: value, label }))}
               disabled={disabled}
               value={String(value ?? "")}
-              clearLabel="clear selection"
+              clearable
               onChange={(next) => change(field.name, next)}
             />
           ) : (

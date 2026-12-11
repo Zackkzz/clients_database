@@ -656,7 +656,7 @@ function RecordDrawer({
                     label="Priority tier"
                     value={draft.priority}
                     options={priorityChoices.map((value) => ({ id: value, label: value }))}
-                    clearLabel="Unassigned"
+                    clearable={true}
                     disabled={saving || subformEditing}
                     onChange={(next) => void changePriority(next)}
                   />
@@ -694,7 +694,7 @@ function RecordDrawer({
                           : []),
                         ...countryStates.choices.map((value) => ({ id: value, label: value })),
                       ]}
-                      clearLabel="Unassigned"
+                      clearable
                       disabled={
                         saving || countryStates.loading || !!countryStates.error
                       }

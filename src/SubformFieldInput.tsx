@@ -70,7 +70,7 @@ export function FieldInput({
           label={label}
           options={all}
           value={selected[0] ?? ""}
-          clearLabel={field.mandatory ? undefined : "clear selection"}
+          clearable={true}
           disabled={disabled}
           loading={loading}
           onChange={onChange}
@@ -78,6 +78,7 @@ export function FieldInput({
       );
     return (
       <SubformLookupDropdown
+        clearable={true}
         label={label}
         options={all}
         selected={selected}
@@ -93,7 +94,7 @@ export function FieldInput({
       <FormChoiceDropdown
         label={label}
         options={(field.choices ?? []).map(({ value }) => ({ id: value, label: value }))}
-        clearLabel="clear selection"
+        clearable={true}
         disabled={disabled}
         loading={loading}
         value={String(value ?? "")}
